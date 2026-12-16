@@ -1,0 +1,24 @@
+// Esquema Prisma de Cobros.
+//
+// Convenciones para los modelos de dominio (aún no hay ninguno):
+// - Llave primaria UUID:            id String @id @default(uuid(7)) @db.Uuid
+// - Fechas de auditoría:            createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+//                                   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+// - Multi-empresa / multi-sucursal: organizationId String @map("organization_id") @db.Uuid
+//                                   branchId       String @map("branch_id") @db.Uuid (cuando aplique)
+// - Dinero:                         Decimal @db.Decimal(14, 2) (nunca Float)
+// - Nombres en base de datos:       snake_case con @@map("tabla") y @map("columna");
+//                                   en TypeScript se mantiene camelCase / PascalCase.
+//
+// La URL de conexión vive en prisma.config.ts (DATABASE_URL).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
