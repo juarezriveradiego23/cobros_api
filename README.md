@@ -18,7 +18,7 @@ npm run start:dev           # API en http://localhost:3000
 ```
 
 - Health check: <http://localhost:3000/api/v1/health>
-- Swagger: <http://localhost:3000/api/docs>
+- Swagger: <http://localhost:3000/api/docs> (no se publica con `NODE_ENV=production`)
 
 ## Scripts
 
