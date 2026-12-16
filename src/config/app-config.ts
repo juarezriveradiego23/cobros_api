@@ -16,4 +16,8 @@ export class AppConfig {
   get isDevelopment(): boolean {
     return this.get('NODE_ENV') === 'development';
   }
+
+  get isProduction(): boolean {
+    return this.get('NODE_ENV') === 'production';
+  }
 }

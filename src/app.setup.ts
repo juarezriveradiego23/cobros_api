@@ -50,16 +50,19 @@ export function configureApp(app: INestApplication): INestApplication {
     }),
   );
 
-  const document = SwaggerModule.createDocument(
-    app,
-    new DocumentBuilder()
-      .setTitle('Cobros API')
-      .setDescription('API de la plataforma integral comercial Cobros')
-      .setVersion('1')
-      .addBearerAuth()
-      .build(),
-  );
-  SwaggerModule.setup(SWAGGER_PATH, app, document);
+  // En producción no se publica el contrato de la API.
+  if (!config.isProduction) {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder()
+        .setTitle('Cobros API')
+        .setDescription('API de la plataforma integral comercial Cobros')
+        .setVersion('1')
+        .addBearerAuth()
+        .build(),
+    );
+    SwaggerModule.setup(SWAGGER_PATH, app, document);
+  }
 
   app.enableShutdownHooks();
   return app;
