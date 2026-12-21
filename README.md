@@ -4,10 +4,18 @@ API de la plataforma integral comercial **Cobros**. NestJS 12 + PostgreSQL 18 (P
 
 El cliente Flutter está en el repositorio `cobros_front`.
 
-## Inicio rápido
+## Requisitos
 
-Requisitos: Node.js 24 (`.nvmrc`), Docker con Compose v2 y Git. Guía completa para Linux y
-Windows en [`docs/06-deployment`](docs/06-deployment/README.md).
+- **Node.js 24.7 o superior** (`.nvmrc`), también en Windows. El hash de los PIN usa
+  `crypto.argon2` de Node, que no existe en versiones anteriores. Compruébalo con `node -v`.
+  - Linux/macOS con nvm: `nvm install 24` y `nvm use 24`.
+  - Windows con [nvm-windows](https://github.com/coreybutler/nvm-windows): `nvm install 24` y
+    `nvm use 24` (en una terminal nueva después de instalarlo).
+- Docker con Compose v2 y Git.
+
+Guía completa para Linux y Windows en [`docs/06-deployment`](docs/06-deployment/README.md).
+
+## Inicio rápido
 
 ```bash
 cp .env.example .env        # en PowerShell: Copy-Item .env.example .env

@@ -2,6 +2,11 @@ import { z } from 'zod';
 
 const port = z.coerce.number().int().min(1).max(65535);
 const secret = z.string().min(32, 'debe tener al menos 32 caracteres');
+/** Duración como `500ms`, `30s`, `15m`, `2h` o `7d` (ver common/duration.ts). */
+const ttl = z
+  .string()
+  .regex(/^\d+(ms|s|m|h|d)$/, 'debe ser una duración como 15m, 7d o 30s');
+const positiveInt = z.coerce.number().int().min(1);
 
 export const envSchema = z.object({
   NODE_ENV: z
@@ -20,9 +25,20 @@ export const envSchema = z.object({
   REDIS_PORT: port.default(6379),
 
   JWT_ACCESS_SECRET: secret,
-  JWT_REFRESH_SECRET: secret,
-  JWT_ACCESS_TTL: z.string().min(1).default('15m'),
-  JWT_REFRESH_TTL: z.string().min(1).default('7d'),
+  // No se usa: el refresh token es opaco y se guarda como hash, no se firma.
+  // Se acepta para no romper los .env existentes.
+  JWT_REFRESH_SECRET: secret.optional(),
+  JWT_ACCESS_TTL: ttl.default('15m'),
+  JWT_REFRESH_TTL: ttl.default('7d'),
+  // Vida máxima de una familia de refresh tokens, aunque se renueve.
+  JWT_REFRESH_ABSOLUTE_TTL: ttl.default('30d'),
+  // Marca Secure en la cookie de refresh (web). Solo false como respaldo local.
+  AUTH_COOKIE_SECURE: z.stringbool().default(true),
+  // Límites del throttler (peticiones por ventana y por IP).
+  RATE_LIMIT_PER_MINUTE: positiveInt.default(300),
+  AUTH_RATE_LIMIT: positiveInt.default(30),
+  AUTH_REFRESH_RATE_LIMIT: positiveInt.default(300),
+  AUTH_ACCOUNT_RATE_LIMIT: positiveInt.default(10),
 
   CORS_ORIGINS: z
     .string()
