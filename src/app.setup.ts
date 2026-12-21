@@ -1,9 +1,12 @@
 import {
+  BadRequestException,
   INestApplication,
+  ValidationError,
   ValidationPipe,
   VersioningType,
 } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import {
@@ -11,7 +14,7 @@ import {
   API_PREFIX,
   SWAGGER_PATH,
 } from './common/constants.js';
-import { isOriginAllowed } from './common/cors.js';
+import { corsPolicyFrom, isOriginAllowed } from './common/cors.js';
 import { AppConfig } from './config/app-config.js';
 
 /**
@@ -23,11 +26,10 @@ export function configureApp(app: INestApplication): INestApplication {
 
   app.useLogger(app.get(Logger));
   app.use(helmet());
+  // Lee la cookie de refresh del cliente web (/auth/refresh y /auth/logout).
+  app.use(cookieParser());
 
-  const policy = {
-    isDevelopment: config.isDevelopment,
-    allowedOrigins: config.get('CORS_ORIGINS'),
-  };
+  const policy = corsPolicyFrom(config);
   app.enableCors({
     origin: (
       origin: string | undefined,
@@ -35,6 +37,14 @@ export function configureApp(app: INestApplication): INestApplication {
     ) => callback(null, isOriginAllowed(origin, policy)),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Accept',
+      'Content-Type',
+      'Authorization',
+      'X-Cobros-Client',
+    ],
+    // El front lee Retry-After de los 429 para decir cuánto esperar.
+    exposedHeaders: ['Retry-After'],
   });
 
   app.setGlobalPrefix(API_PREFIX);
@@ -47,6 +57,11 @@ export function configureApp(app: INestApplication): INestApplication {
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
+      exceptionFactory: (errors) =>
+        new BadRequestException({
+          message: validationMessages(errors),
+          errorCode: 'validation_failed',
+        }),
     }),
   );
 
@@ -66,4 +81,24 @@ export function configureApp(app: INestApplication): INestApplication {
 
   app.enableShutdownHooks();
   return app;
+}
+
+/**
+ * Aplana los errores de class-validator (incluidos los de objetos anidados)
+ * en una lista de mensajes, con la ruta de la propiedad como prefijo en los
+ * anidados, igual que el ValidationPipe por defecto.
+ */
+function validationMessages(
+  errors: readonly ValidationError[],
+  parentPath = '',
+): string[] {
+  return errors.flatMap((error) => {
+    const own = Object.values(error.constraints ?? {}).map((message) =>
+      parentPath ? `${parentPath}.${message}` : message,
+    );
+    const childPath = parentPath
+      ? `${parentPath}.${error.property}`
+      : error.property;
+    return [...own, ...validationMessages(error.children ?? [], childPath)];
+  });
 }

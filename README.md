@@ -4,16 +4,25 @@ API de la plataforma integral comercial **Cobros**. NestJS 12 + PostgreSQL 18 (P
 
 El cliente Flutter está en el repositorio `cobros_front`.
 
-## Inicio rápido
+## Requisitos
 
-Requisitos: Node.js 24 (`.nvmrc`), Docker con Compose v2 y Git. Guía completa para Linux y
-Windows en [`docs/06-deployment`](docs/06-deployment/README.md).
+- **Node.js 24.7 o superior** (`.nvmrc`), también en Windows. El hash de los PIN usa
+  `crypto.argon2` de Node, que no existe en versiones anteriores. Compruébalo con `node -v`.
+  - Linux/macOS con nvm: `nvm install 24` y `nvm use 24`.
+  - Windows con [nvm-windows](https://github.com/coreybutler/nvm-windows): `nvm install 24` y
+    `nvm use 24` (en una terminal nueva después de instalarlo).
+- Docker con Compose v2 y Git.
+
+Guía completa para Linux y Windows en [`docs/06-deployment`](docs/06-deployment/README.md).
+
+## Inicio rápido
 
 ```bash
 cp .env.example .env        # en PowerShell: Copy-Item .env.example .env
 npm install                 # instala dependencias y genera el cliente Prisma
 npm run db:up               # postgres en 127.0.0.1:5433 y redis en 127.0.0.1:6379
 npm run prisma:migrate      # aplica las migraciones
+npm run db:seed             # organización demo, roles, permisos y usuario admin
 npm run start:dev           # API en http://localhost:3000
 ```
 
@@ -36,6 +45,7 @@ npm run start:dev           # API en http://localhost:3000
 | `npm run prisma:migrate`  | `prisma migrate dev`                                        |
 | `npm run prisma:deploy`   | `prisma migrate deploy`                                     |
 | `npm run prisma:studio`   | explorador de datos                                         |
+| `npm run db:seed`         | seed idempotente (admin con `SEED_ADMIN_PIN` de `.env`)     |
 | `npm run db:up`           | levanta postgres y redis y espera a que estén sanos         |
 | `npm run db:down`         | detiene los contenedores (los datos se conservan)           |
 | `npm run db:logs`         | logs de los contenedores                                    |

@@ -1,0 +1,64 @@
+// Entrada de `npm run db:seed` (prisma db seed → jiti prisma/seed.ts).
+// Crea la organización demo, sus roles y permisos y el usuario admin.
+import 'dotenv/config';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { z } from 'zod';
+import { seed } from '../src/database/seed/seed.js';
+import { PrismaClient } from '../src/generated/prisma/client.js';
+import { PinPolicy } from '../src/modules/auth/pin/pin-policy.js';
+
+const seedEnvSchema = z.object({
+  DATABASE_URL: z.string('falta en .env').min(1, 'falta en .env'),
+  SEED_ADMIN_PIN: z
+    .string('falta en .env (ver .env.example)')
+    .superRefine((pin, ctx) => {
+      const problem = PinPolicy.validate(pin);
+      if (problem) {
+        ctx.addIssue({ code: 'custom', message: problem });
+      }
+    }),
+  SEED_EXTRA_ORGANIZATION: z.stringbool().default(false),
+});
+
+function readSeedEnv() {
+  const result = seedEnvSchema.safeParse(process.env);
+  if (!result.success) {
+    const issues = result.error.issues
+      .map((issue) => `  - ${issue.path.join('.')}: ${issue.message}`)
+      .join('\n');
+    throw new Error(`Variables del seed inválidas:\n${issues}`);
+  }
+  return result.data;
+}
+
+async function main(): Promise<void> {
+  const env = readSeedEnv();
+  // errorFormat 'minimal': con el formato por defecto, un error de Prisma
+  // ejecutado bajo jiti termina en un TypeError al formatearse.
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
+    errorFormat: 'minimal',
+  });
+  try {
+    const summary = await seed(prisma, {
+      adminPin: env.SEED_ADMIN_PIN,
+      extraOrganization: env.SEED_EXTRA_ORGANIZATION,
+    });
+    console.log(
+      `Permisos: ${summary.permissions.created} creados, ${summary.permissions.updated} ya existían`,
+    );
+    for (const org of summary.organizations) {
+      console.log(`Organización ${org.code}:`);
+      console.log(`  creado: ${org.created.join(', ') || 'nada'}`);
+      console.log(`  ya existía: ${org.existing.join(', ') || 'nada'}`);
+      console.log(`  actualizado: ${org.updated.join(', ') || 'nada'}`);
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+main().catch((e) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exit(1);
+});

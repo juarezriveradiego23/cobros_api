@@ -40,6 +40,55 @@ describe('validateEnv', () => {
     expect(() => validateEnv(rest)).toThrow(/DATABASE_URL/);
   });
 
+  it('aplica los valores por defecto de auth y throttling', () => {
+    const env = validateEnv(base);
+    expect(env.JWT_REFRESH_ABSOLUTE_TTL).toBe('30d');
+    expect(env.AUTH_COOKIE_SECURE).toBe(true);
+    expect(env.RATE_LIMIT_PER_MINUTE).toBe(300);
+    expect(env.AUTH_RATE_LIMIT).toBe(30);
+    expect(env.AUTH_REFRESH_RATE_LIMIT).toBe(300);
+    expect(env.AUTH_ACCOUNT_RATE_LIMIT).toBe(10);
+  });
+
+  it('convierte los límites a número y AUTH_COOKIE_SECURE a booleano', () => {
+    const env = validateEnv({
+      ...base,
+      AUTH_RATE_LIMIT: '3',
+      AUTH_COOKIE_SECURE: 'false',
+    });
+    expect(env.AUTH_RATE_LIMIT).toBe(3);
+    expect(env.AUTH_COOKIE_SECURE).toBe(false);
+    expect(validateEnv({ ...base, AUTH_COOKIE_SECURE: 'true' })).toMatchObject({
+      AUTH_COOKIE_SECURE: true,
+    });
+    expect(() =>
+      validateEnv({ ...base, AUTH_COOKIE_SECURE: 'quizas' }),
+    ).toThrow(/AUTH_COOKIE_SECURE/);
+  });
+
+  it('rechaza límites menores que 1', () => {
+    expect(() => validateEnv({ ...base, AUTH_RATE_LIMIT: '0' })).toThrow(
+      /AUTH_RATE_LIMIT/,
+    );
+  });
+
+  it('rechaza TTL sin unidad válida', () => {
+    expect(() => validateEnv({ ...base, JWT_REFRESH_TTL: '7w' })).toThrow(
+      /JWT_REFRESH_TTL/,
+    );
+    expect(() => validateEnv({ ...base, JWT_ACCESS_TTL: '15' })).toThrow(
+      /JWT_ACCESS_TTL/,
+    );
+    expect(() =>
+      validateEnv({ ...base, JWT_REFRESH_ABSOLUTE_TTL: 'abc' }),
+    ).toThrow(/JWT_REFRESH_ABSOLUTE_TTL/);
+  });
+
+  it('JWT_REFRESH_SECRET es opcional', () => {
+    const { JWT_REFRESH_SECRET: _omit, ...rest } = base;
+    expect(validateEnv(rest).JWT_REFRESH_SECRET).toBeUndefined();
+  });
+
   it('falla si un secreto JWT es corto', () => {
     expect(() => validateEnv({ ...base, JWT_ACCESS_SECRET: 'corto' })).toThrow(
       /JWT_ACCESS_SECRET/,

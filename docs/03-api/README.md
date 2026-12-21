@@ -1,5 +1,10 @@
 # 03 - API
 
+## Documentos
+
+- [Autenticación, usuarios, roles y sucursales](auth.md): login con usuario y PIN, refresh, cookie web,
+  administración de usuarios y catálogo de `errorCode`.
+
 ## Rutas
 
 - Todas las rutas empiezan con `/api` y llevan versión en la URI. La versión por defecto es `v1`:
@@ -17,8 +22,14 @@
 - CORS: con `NODE_ENV=development` se permite cualquier `http://localhost:<puerto>` y
   `http://127.0.0.1:<puerto>`. Además se permiten los orígenes exactos de `CORS_ORIGINS`
   (separados por coma). Los demás orígenes no reciben `Access-Control-Allow-Origin`.
+- CORS permite las cabeceras `Accept`, `Content-Type`, `Authorization` y `X-Cobros-Client`, con
+  credenciales, y expone `Retry-After`.
+- Rate limiting por IP (`@nestjs/throttler`): 429 `too_many_requests` con `Retry-After`. Límites en
+  `../04-business-rules/pin-y-bloqueo.md`.
+- Todas las rutas piden `Authorization: Bearer` salvo `health`, `auth/login`, `auth/refresh` y `auth/logout`.
 - Logs estructurados con pino (`nestjs-pino`). En development se muestran con `pino-pretty`;
-  en otros entornos, JSON. Las cabeceras `authorization`, `cookie` y `set-cookie` se ocultan.
+  en otros entornos, JSON. Las cabeceras `authorization`, `cookie` y `set-cookie` se ocultan, igual que
+  los campos `pin`, `currentPin`, `newPin`, `temporaryPin`, `refreshToken` y `accessToken` de los cuerpos.
 
 ## Health check
 
