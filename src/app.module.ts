@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuthenticationModule } from '@nestjs/authentication';
 import { LoggerModule } from 'nestjs-pino';
 import type { Options } from 'pino-http';
 import { LOG_SINK, LogSinkModule, type LogSink } from './common/log-sink.js';
@@ -6,6 +7,8 @@ import { AppConfig } from './config/app-config.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
+import { authenticationOptions } from './modules/auth/auth.options.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { QueuesModule } from './queues/queues.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -54,7 +57,14 @@ import { RedisModule } from './redis/redis.module.js';
     DatabaseModule,
     RedisModule,
     QueuesModule,
+    // globalGuard: false para fijar el orden de los guards en `providers`.
+    AuthenticationModule.forRootAsync({
+      globalGuard: false,
+      inject: [AppConfig],
+      useFactory: authenticationOptions,
+    }),
     AuditModule,
+    AuthModule,
     HealthModule,
   ],
 })
