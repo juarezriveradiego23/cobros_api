@@ -14,6 +14,11 @@
 
 Por ahora todo corre en local: PostgreSQL y Redis en Docker, la API en el host.
 
+## Documentos
+
+- [Autenticación y autorización](auth.md): contexto organizacional, guards en orden, sesiones y `sv`,
+  cookie web y CSRF, orígenes permitidos, limitación de una pestaña y nota offline.
+
 ## Estructura del código
 
 ```
@@ -21,15 +26,16 @@ src/
   main.ts            arranque; llama a configureApp()
   app.setup.ts       prefijo /api, versionado v1, ValidationPipe, helmet, CORS, Swagger
   app.module.ts      módulo raíz
-  common/            utilidades compartidas (constantes, política CORS)
+  common/            utilidades compartidas (constantes, CORS, errores Prisma, pipes, throttling)
   config/            validación de variables de entorno (zod) y AppConfig tipado
-  database/          PrismaService (cliente Prisma con adaptador pg)
+  database/          PrismaService (cliente Prisma con adaptador pg) y seed
   redis/             cliente ioredis compartido (token REDIS_CLIENT)
   queues/            conexión de BullMQ (sin colas todavía)
-  modules/           módulos de negocio; hoy solo health
+  modules/           módulos de negocio: auth, authz, users, roles, branches, audit, health
   generated/prisma/  cliente Prisma generado (no se versiona)
 prisma/
-  schema.prisma      esquema (sin modelos de dominio todavía)
+  schema.prisma      esquema (organizaciones, usuarios, roles, auditoría)
+  seed.ts            entrada de npm run db:seed
   migrations/        migraciones SQL
 test/                pruebas e2e
 ```
@@ -48,7 +54,7 @@ test/                pruebas e2e
   solo se permiten los de `prisma` y `@prisma/engines`; se niegan `@scarf/scarf` (telemetría) y
   `msgpackr-extract` (aceleración nativa opcional de BullMQ, evita compilar con node-gyp en Windows).
 
-## Convenciones de base de datos (para los modelos futuros)
+## Convenciones de base de datos
 
 - Llave primaria UUID: `id String @id @default(uuid(7)) @db.Uuid`.
 - Auditoría: `createdAt` → `created_at` y `updatedAt` → `updated_at`, tipo `timestamptz`.
@@ -58,3 +64,6 @@ test/                pruebas e2e
 - Nombres en la base de datos en `snake_case` con `@@map` / `@map`; en TypeScript, `camelCase`/`PascalCase`.
 - La migración inicial `init_infra` solo habilita la extensión `citext` (para correos y SKUs sin
   distinguir mayúsculas). No crea tablas.
+- Integridad entre organizaciones: toda tabla con `organization_id` y `id` propio lleva
+  `@@unique([organizationId, id])`, y cada referencia a otra entidad de la organización es una FK compuesta
+  `(organization_id, x_id)`. Detalle en `../04-database/README.md`.
