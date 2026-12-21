@@ -57,7 +57,10 @@ Cualquier 401 de `refresh` en web borra la cookie. CORS expone `Retry-After` par
 - El 401 del login es el mismo para organización, usuario o PIN incorrectos, usuario inactivo y cuenta
   bloqueada: "Usuario o PIN incorrectos. Después de 5 intentos fallidos la cuenta se bloquea 15 minutos."
 - Un PIN actual incorrecto en `change-pin` es **400**, no 401, para que el cliente no lo confunda con un token
-  vencido. `change-pin` cierra las demás sesiones del usuario.
+  vencido. Cuenta para el bloqueo: los intentos 1.º a 4.º responden 400 `invalid_current_pin`, y el que llega a
+  5 bloquea la cuenta, cierra todas las sesiones del usuario y responde **403 `account_locked`**. Con la cuenta
+  ya bloqueada, `change-pin` responde 403 `account_locked` sin verificar nada.
+- Un `change-pin` correcto cierra las demás sesiones del usuario.
 
 ```ts
 TokenResponse = { accessToken: string; tokenType: 'Bearer'; expiresIn: number /* segundos, 900 */; refreshToken?: string /* solo nativo */ }

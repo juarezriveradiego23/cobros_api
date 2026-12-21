@@ -349,6 +349,12 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
           data: { sessionVersion: { increment: 1 } },
         });
         await this.revokeAll(user.id);
+        // El intento que bloquea ya responde como bloqueo, para que el
+        // cliente cierre la sesión con el aviso correcto.
+        throw new ForbiddenException(
+          'La cuenta está bloqueada temporalmente por intentos fallidos',
+          { errorCode: 'account_locked' },
+        );
       }
       throw new BadRequestException('El PIN actual es incorrecto', {
         errorCode: 'invalid_current_pin',

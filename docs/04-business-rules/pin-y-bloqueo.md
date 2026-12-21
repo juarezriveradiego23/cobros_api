@@ -35,9 +35,10 @@ su organización, sin distinguir mayúsculas.
 - Usa la misma reserva y el mismo contador que el login.
 - Con la cuenta bloqueada responde 403 `account_locked` sin verificar nada (el usuario ya se identificó con
   su token).
-- PIN actual incorrecto: 400 `invalid_current_pin`, y cuenta como intento fallido. Si con él se llega a 5, la
-  cuenta se bloquea y además se cierran todas sus sesiones: quien tenga un token robado no puede seguir
-  probando PIN.
+- PIN actual incorrecto: 400 `invalid_current_pin`, y cuenta como intento fallido. El intento que llega a 5
+  bloquea la cuenta, cierra todas sus sesiones (quien tenga un token robado no puede seguir probando PIN) y
+  responde 403 `account_locked` en lugar del 400. La app cierra la sesión local y el login muestra el aviso de
+  cuenta bloqueada.
 - Un cambio correcto cierra las demás sesiones y entrega tokens nuevos. No cuenta como inicio de sesión
   (`lastLoginAt` no cambia).
 

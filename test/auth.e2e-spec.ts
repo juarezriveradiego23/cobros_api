@@ -565,18 +565,42 @@ describe('Auth (e2e)', () => {
       expect(res.body.errorCode).toBe('account_locked');
     });
 
-    it('cinco PIN actuales incorrectos bloquean y cierran las sesiones', async () => {
+    it('el 5.º PIN actual incorrecto responde 403 account_locked y cierra las sesiones', async () => {
       const user = await cashier();
       const session = await loginNative(server, credentials(user));
-      for (let i = 0; i < 5; i++) {
-        await changePin(session.accessToken, wrongPin(user), '258046').expect(
-          400,
-        );
+      const other = await loginNative(server, credentials(user));
+      for (let i = 0; i < 4; i++) {
+        const res = await changePin(
+          session.accessToken,
+          wrongPin(user),
+          '258046',
+        ).expect(400);
+        expect(res.body.errorCode).toBe('invalid_current_pin');
       }
+      await me(session.accessToken).expect(200);
 
+      const fifth = await changePin(
+        session.accessToken,
+        wrongPin(user),
+        '258046',
+      ).expect(403);
+
+      expect(fifth.body.errorCode).toBe('account_locked');
       await me(session.accessToken).expect(401);
+      await me(other.accessToken).expect(401);
       await refreshNative(session.refreshToken).expect(401);
+      await refreshNative(other.refreshToken).expect(401);
       expect(await countAudit(prisma, 'auth.account_locked', user.id)).toBe(1);
+      expect(
+        await countReason('auth.login_failed', user.id, 'invalid_current_pin'),
+      ).toBe(5);
+      const row = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { failedPinAttempts: true, lockedUntil: true },
+      });
+      expect(row.failedPinAttempts).toBe(5);
+      expect(row.lockedUntil).not.toBeNull();
+      await postLogin(server, credentials(user)).expect(401);
     });
 
     it('correcto: tokens nuevos, el access anterior deja de servir y last_login_at no cambia', async () => {
