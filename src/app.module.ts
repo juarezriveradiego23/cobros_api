@@ -17,9 +17,12 @@ import { AuditModule } from './modules/audit/audit.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { authenticationOptions } from './modules/auth/auth.options.js';
 import { AuthzModule } from './modules/authz/authz.module.js';
+import { BranchesModule } from './modules/branches/branches.module.js';
 import { PermissionsGuard } from './modules/authz/permissions.guard.js';
 import { PinChangeGuard } from './modules/authz/pin-change.guard.js';
 import { HealthModule } from './modules/health/health.module.js';
+import { RolesModule } from './modules/roles/roles.module.js';
+import { UsersModule } from './modules/users/users.module.js';
 import { QueuesModule } from './queues/queues.module.js';
 import { RedisModule } from './redis/redis.module.js';
 
@@ -80,6 +83,9 @@ import { RedisModule } from './redis/redis.module.js';
     AuditModule,
     AuthzModule,
     AuthModule,
+    UsersModule,
+    RolesModule,
+    BranchesModule,
     HealthModule,
   ],
   // Los guards globales van aquí y en este orden (Nest respeta el orden de
