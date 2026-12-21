@@ -20,7 +20,7 @@ import {
   type TestUser,
 } from './support/fixtures.js';
 
-// AC 1–6 y 10 de design.md, más la parte de AC 9 que no necesita /users.
+// AC 1–6, 9 y 10 de design.md.
 describe('Auth (e2e)', () => {
   let app: INestApplication<App>;
   let server: App;
@@ -461,7 +461,51 @@ describe('Auth (e2e)', () => {
     });
   });
 
-  describe('AC 9 (parcial) y AC 10: cambio de PIN', () => {
+  describe('AC 9: restablecimiento de PIN por un administrador', () => {
+    it('revoca refresh y access, el temporal obliga a cambiarlo y solo deja me/change-pin', async () => {
+      const admin = await createUser(prisma, {
+        organization: org,
+        roles: ['admin'],
+      });
+      const { accessToken: adminToken } = await loginNative(
+        server,
+        credentials(admin),
+      );
+      const user = await cashier();
+      const session = await loginNative(server, credentials(user));
+      const temporaryPin = '470258';
+
+      await request(server)
+        .post(`/api/v1/users/${user.id}/reset-pin`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ temporaryPin })
+        .expect(204);
+
+      const refreshed = await refreshNative(session.refreshToken).expect(401);
+      expect(refreshed.body.errorCode).toBe('invalid_refresh_token');
+      await me(session.accessToken).expect(401);
+      await postLogin(server, credentials(user)).expect(401);
+
+      const temp = await loginNative(server, credentials(user, temporaryPin));
+      expect(temp.user.mustChangePin).toBe(true);
+      const users = await request(server)
+        .get('/api/v1/users')
+        .set('Authorization', `Bearer ${temp.accessToken}`)
+        .expect(403);
+      expect(users.body.errorCode).toBe('pin_change_required');
+      await me(temp.accessToken).expect(200);
+
+      const changed = await changePin(
+        temp.accessToken,
+        temporaryPin,
+        '258046',
+      ).expect(200);
+      expect(changed.body.user.mustChangePin).toBe(false);
+      expect(await countAudit(prisma, 'users.pin_reset', user.id)).toBe(1);
+    });
+  });
+
+  describe('AC 9 (cambio obligatorio) y AC 10: cambio de PIN', () => {
     it('con mustChangePin: login lo indica, me responde y change-pin lo limpia', async () => {
       const user = await cashier({ mustChangePin: true });
       const session = await loginNative(server, credentials(user));

@@ -85,6 +85,26 @@ describe('Logs sin secretos (e2e)', () => {
       .expect(200);
     secrets.push(changed.body.accessToken, changed.body.refreshToken);
 
+    // Restablecimiento por un administrador: el PIN temporal tampoco sale.
+    const admin = await createUser(prisma, {
+      organization: org,
+      roles: ['admin'],
+    });
+    secrets.push(admin.pin);
+    const adminLogin = await postLogin(server, {
+      organizationCode: org.code,
+      username: admin.username,
+      pin: admin.pin,
+    }).expect(200);
+    secrets.push(adminLogin.body.accessToken, adminLogin.body.refreshToken);
+    const temporaryPin = '470258';
+    await request(server)
+      .post(`/api/v1/users/${user.id}/reset-pin`)
+      .set('Authorization', `Bearer ${adminLogin.body.accessToken}`)
+      .send({ temporaryPin })
+      .expect(204);
+    secrets.push(temporaryPin);
+
     // Un login fallido también pasa por los logs (warn "login fallido").
     await postLogin(server, { ...credentials, pin: '864200' }).expect(401);
     secrets.push('864200');
