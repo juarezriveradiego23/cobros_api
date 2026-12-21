@@ -7,6 +7,9 @@ export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
+    // `npm run db:seed`. jiti ejecuta TypeScript sin compilar y funciona
+    // igual en Windows (npm pone node_modules/.bin en el PATH).
+    seed: 'jiti prisma/seed.ts',
   },
   datasource: {
     url: process.env['DATABASE_URL'],
