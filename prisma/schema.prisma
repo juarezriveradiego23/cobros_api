@@ -1,6 +1,6 @@
 // Esquema Prisma de Cobros.
 //
-// Convenciones para los modelos de dominio (aún no hay ninguno):
+// Convenciones para los modelos de dominio:
 // - Llave primaria UUID:            id String @id @default(uuid(7)) @db.Uuid
 // - Fechas de auditoría:            createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 //                                   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -9,6 +9,17 @@
 // - Dinero:                         Decimal @db.Decimal(14, 2) (nunca Float)
 // - Nombres en base de datos:       snake_case con @@map("tabla") y @map("columna");
 //                                   en TypeScript se mantiene camelCase / PascalCase.
+// - Integridad entre organizaciones: toda tabla con organization_id y PK id
+//                                   propia lleva @@unique([organizationId, id]), y
+//                                   cada referencia a otra entidad de la organización
+//                                   es una FK compuesta (organization_id, x_id).
+//                                   Nunca onDelete: SetNull en esas FK (pondría
+//                                   organization_id en NULL); se usa Restrict.
+// - Restricciones que la API traduce a 409/400 (src/common/prisma-errors.ts)
+//   llevan el nombre fijado con map:, porque el error de @prisma/adapter-pg
+//   las identifica por nombre.
+// - Las CHECK no las expresa Prisma: se escriben a mano en la migración
+//   (bloque "-- CHECK constraints (manuales)").
 //
 // La URL de conexión vive en prisma.config.ts (DATABASE_URL).
 
@@ -17,8 +28,244 @@ generator client {
   output              = "../src/generated/prisma"
   moduleFormat        = "esm"
   importFileExtension = "js"
+  previewFeatures     = ["partialIndexes"]
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum OrganizationStatus {
+  active
+  suspended
+
+  @@map("organization_status")
+}
+
+enum UserStatus {
+  active
+  inactive
+
+  @@map("user_status")
+}
+
+model Organization {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  code      String             @unique @db.Citext
+  name      String
+  status    OrganizationStatus @default(active)
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branches  Branch[]
+  users     User[]
+  roles     Role[]
+  auditLogs AuditLog[]
+
+  @@map("organizations")
+}
+
+model Branch {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  code           String
+  name           String
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  warehouses   Warehouse[]
+  employees    Employee[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code])
+  @@map("branches")
+}
+
+model Warehouse {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  code           String
+  name           String
+  isDefault      Boolean  @default(false) @map("is_default")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch Branch @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code])
+  // Un solo almacén por defecto por sucursal.
+  @@unique([branchId], where: { isDefault: true })
+  @@map("warehouses")
+}
+
+model User {
+  id                String     @id @default(uuid(7)) @db.Uuid
+  organizationId    String     @map("organization_id") @db.Uuid
+  username          String     @db.Citext
+  pinHash           String     @map("pin_hash")
+  status            UserStatus @default(active)
+  mustChangePin     Boolean    @default(true) @map("must_change_pin")
+  failedPinAttempts Int        @default(0) @map("failed_pin_attempts")
+  lastFailedPinAt   DateTime?  @map("last_failed_pin_at") @db.Timestamptz(3)
+  lockedUntil       DateTime?  @map("locked_until") @db.Timestamptz(3)
+  sessionVersion    Int        @default(1) @map("session_version")
+  pinChangedAt      DateTime?  @map("pin_changed_at") @db.Timestamptz(3)
+  lastLoginAt       DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  createdById       String?    @map("created_by") @db.Uuid
+  deactivatedAt     DateTime?  @map("deactivated_at") @db.Timestamptz(3)
+  deactivatedById   String?    @map("deactivated_by") @db.Uuid
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy        User?          @relation("UserCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  createdUsers     User[]         @relation("UserCreatedBy")
+  deactivatedBy    User?          @relation("UserDeactivatedBy", fields: [organizationId, deactivatedById], references: [organizationId, id], onDelete: Restrict)
+  deactivatedUsers User[]         @relation("UserDeactivatedBy")
+  employee         Employee?      @relation("EmployeeUser")
+  createdEmployees Employee[]     @relation("EmployeeCreatedBy")
+  userRoles        UserRole[]     @relation("UserRoleUser")
+  grantedRoles     UserRole[]     @relation("UserRoleCreatedBy")
+  refreshTokens    RefreshToken[]
+  auditLogs        AuditLog[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, username], map: "users_org_username_key")
+  @@index([organizationId, status])
+  @@map("users")
+}
+
+model Employee {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @unique @map("user_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  employeeNumber String   @map("employee_number")
+  firstName      String   @map("first_name")
+  lastName       String   @map("last_name")
+  createdById    String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user      User   @relation("EmployeeUser", fields: [organizationId, userId], references: [organizationId, id], onDelete: Cascade)
+  branch    Branch @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict, map: "employees_org_branch_fkey")
+  createdBy User?  @relation("EmployeeCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  // Prisma exige que los campos de una relación 1:1 sean únicos tal cual;
+  // equivale a UNIQUE(user_id), porque user_id determina organization_id.
+  @@unique([organizationId, userId])
+  @@unique([organizationId, employeeNumber], map: "employees_org_employee_number_key")
+  @@index([organizationId, branchId])
+  @@map("employees")
+}
+
+model Role {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  code           String
+  name           String
+  description    String?
+  isSystem       Boolean  @default(false) @map("is_system")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code])
+  @@map("roles")
+}
+
+/// Catálogo global de permisos; la fuente es src/modules/authz/permissions.ts.
+model Permission {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  code        String   @unique
+  description String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  organizationId String   @map("organization_id") @db.Uuid
+  roleId         String   @map("role_id") @db.Uuid
+  permissionId   String   @map("permission_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  role       Role       @relation(fields: [organizationId, roleId], references: [organizationId, id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  roleId         String   @map("role_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById    String?  @map("created_by") @db.Uuid
+
+  user      User  @relation("UserRoleUser", fields: [organizationId, userId], references: [organizationId, id], onDelete: Cascade)
+  role      Role  @relation(fields: [organizationId, roleId], references: [organizationId, id], onDelete: Restrict, map: "user_roles_org_role_fkey")
+  createdBy User? @relation("UserRoleCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@id([userId, roleId])
+  @@index([organizationId, roleId])
+  @@map("user_roles")
+}
+
+/// Refresh tokens de @nestjs/authentication (RefreshTokenStore propio).
+/// id es el SHA-256 del token, que calcula el paquete.
+model RefreshToken {
+  id              String    @id
+  familyId        String    @map("family_id")
+  organizationId  String    @map("organization_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
+  familyExpiresAt DateTime  @map("family_expires_at") @db.Timestamptz(3)
+  usedAt          DateTime? @map("used_at") @db.Timestamptz(3)
+  revoked         Boolean   @default(false)
+  claims          Json?     @db.JsonB
+
+  user User @relation(fields: [organizationId, userId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId])
+  @@index([familyExpiresAt])
+  @@map("refresh_tokens")
+}
+
+/// Solo inserción: no tiene updated_at.
+model AuditLog {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  action         String
+  entityType     String   @map("entity_type")
+  entityId       String?  @map("entity_id") @db.Uuid
+  metadata       Json     @default("{}") @db.JsonB
+  ip             String?
+  userAgent      String?  @map("user_agent")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor        User?        @relation(fields: [organizationId, actorUserId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, entityType, entityId])
+  @@map("audit_logs")
 }
