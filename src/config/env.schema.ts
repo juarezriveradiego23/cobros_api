@@ -53,6 +53,30 @@ export const envSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
+  // MinIO local (docker-compose.yml). La API no las usa.
+  MINIO_ROOT_USER: z.string().min(3).optional(),
+  MINIO_ROOT_PASSWORD: z.string().min(8).optional(),
+  MINIO_PORT: port.default(9000),
+  MINIO_CONSOLE_PORT: port.default(9001),
+  // Almacenamiento de imágenes (S3 o compatible).
+  // Sin S3_ENDPOINT se usa el endpoint regional de AWS.
+  S3_ENDPOINT: z.url({ protocol: /^https?$/ }).optional(),
+  S3_REGION: z.string().min(1).default('us-east-1'),
+  S3_BUCKET: z
+    .string()
+    .regex(
+      /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/,
+      'debe ser un nombre de bucket S3 válido',
+    ),
+  // Solo lo usan docker-compose.yml y las e2e.
+  S3_TEST_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
+    .optional(),
+  S3_ACCESS_KEY: z.string().min(3, 'falta o es demasiado corta'),
+  S3_SECRET_KEY: z.string().min(8, 'falta o es demasiado corta'),
+  S3_FORCE_PATH_STYLE: z.stringbool().default(false),
+  IMAGE_MAX_BYTES: positiveInt.max(20 * 1024 * 1024).default(5 * 1024 * 1024),
 });
 
 export type Env = z.infer<typeof envSchema>;

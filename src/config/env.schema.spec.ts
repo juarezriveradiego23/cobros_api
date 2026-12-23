@@ -4,7 +4,22 @@ const base = {
   DATABASE_URL: 'postgresql://cobros:cobros_dev@127.0.0.1:5433/cobros',
   JWT_ACCESS_SECRET: 'a'.repeat(32),
   JWT_REFRESH_SECRET: 'b'.repeat(32),
+  S3_BUCKET: 'cobros',
+  S3_ACCESS_KEY: 'cobros-api',
+  S3_SECRET_KEY: 'cobros-api-dev-secret',
 };
+
+const S3_REQUIRED = ['S3_BUCKET', 'S3_ACCESS_KEY', 'S3_SECRET_KEY'] as const;
+
+/** El mensaje del error que lanza validateEnv. */
+function envError(raw: Record<string, unknown>): string {
+  try {
+    validateEnv(raw);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('validateEnv no lanzó');
+}
 
 describe('validateEnv', () => {
   it('acepta un entorno válido y aplica valores por defecto', () => {
@@ -93,5 +108,48 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...base, JWT_ACCESS_SECRET: 'corto' })).toThrow(
       /JWT_ACCESS_SECRET/,
     );
+  });
+
+  it.each(S3_REQUIRED)(
+    'sin %s el error nombra la clave y no muestra valores',
+    (key) => {
+      const rest: Record<string, unknown> = { ...base };
+      delete rest[key];
+      const message = envError(rest);
+      expect(message).toContain(`- ${key}:`);
+      for (const other of S3_REQUIRED.filter((k) => k !== key)) {
+        expect(message).not.toContain(base[other]);
+      }
+      expect(message).not.toContain('cobros-api-dev-secret');
+    },
+  );
+
+  it('rechaza un S3_ENDPOINT que no es URL http(s)', () => {
+    expect(() => validateEnv({ ...base, S3_ENDPOINT: 'minio:9000' })).toThrow(
+      /S3_ENDPOINT/,
+    );
+    expect(() =>
+      validateEnv({ ...base, S3_ENDPOINT: 'ftp://127.0.0.1:9000' }),
+    ).toThrow(/S3_ENDPOINT/);
+    expect(
+      validateEnv({ ...base, S3_ENDPOINT: 'http://127.0.0.1:9000' })
+        .S3_ENDPOINT,
+    ).toBe('http://127.0.0.1:9000');
+  });
+
+  it('rechaza un S3_BUCKET con mayúsculas', () => {
+    const message = envError({ ...base, S3_BUCKET: 'Cobros' });
+    expect(message).toContain('- S3_BUCKET:');
+    expect(message).not.toContain('Cobros');
+  });
+
+  it('aplica los valores por defecto de almacenamiento', () => {
+    const env = validateEnv(base);
+    expect(env.S3_ENDPOINT).toBeUndefined();
+    expect(env.S3_REGION).toBe('us-east-1');
+    expect(env.S3_FORCE_PATH_STYLE).toBe(false);
+    expect(env.IMAGE_MAX_BYTES).toBe(5242880);
+    expect(env.MINIO_PORT).toBe(9000);
+    expect(env.MINIO_CONSOLE_PORT).toBe(9001);
   });
 });

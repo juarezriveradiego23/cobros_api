@@ -4,6 +4,7 @@ import {
   AuthenticationGuard,
   AuthenticationModule,
 } from '@nestjs/authentication';
+import { StorageModule } from '@nestjs/storage';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import type { Options } from 'pino-http';
@@ -25,6 +26,7 @@ import { RolesModule } from './modules/roles/roles.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { QueuesModule } from './queues/queues.module.js';
 import { RedisModule } from './redis/redis.module.js';
+import { createStorageOptions } from './storage/storage.config.js';
 
 @Module({
   imports: [
@@ -79,6 +81,10 @@ import { RedisModule } from './redis/redis.module.js';
     ThrottlerModule.forRootAsync({
       inject: [AppConfig],
       useFactory: throttlerOptions,
+    }),
+    StorageModule.forRootAsync({
+      inject: [AppConfig],
+      useFactory: createStorageOptions,
     }),
     AuditModule,
     AuthzModule,
