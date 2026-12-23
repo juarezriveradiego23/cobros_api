@@ -18,3 +18,115 @@ export interface WarehouseInfo {
   createdAt: string;
   updatedAt: string;
 }
+export interface WarehouseRef {
+  id: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+}
+export interface StockUnit {
+  symbol: string;
+  precision: number;
+}
+export interface VariantRef {
+  id: string;
+  name: string;
+  sku: string;
+  isActive: boolean;
+}
+export interface ProductRef {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+export interface ActorRef {
+  id: string;
+  username: string;
+}
+
+export type MovementType =
+  | 'initial_stock'
+  | 'adjustment_in'
+  | 'adjustment_out'
+  | 'transfer_out'
+  | 'transfer_in'
+  | 'sale'
+  | 'sale_return'
+  | 'purchase_receipt'
+  | 'supplier_return';
+
+export interface AdjustmentItemView {
+  id: string;
+  line: number;
+  variant: VariantRef;
+  product: ProductRef;
+  unit: StockUnit;
+  direction: 'inbound' | 'outbound' | null;
+  quantity: Quantity | null;
+  countedQuantity: Quantity | null;
+  expectedQuantity: Quantity | null;
+  difference: Quantity | null;
+  /** Solo en `draft`: existencia actual en el almacén. */
+  currentOnHand: Quantity | null;
+  /** Del movimiento, si se aplicó con movimiento. */
+  onHandAfter: Quantity | null;
+  unitCost?: Cost | null; // †
+  appliedUnitCost?: Cost | null; // †
+}
+export interface AdjustmentSummary {
+  id: string;
+  folio: string;
+  warehouse: WarehouseRef;
+  reason: string;
+  status: 'draft' | 'applied' | 'cancelled';
+  itemCount: number;
+  createdBy: ActorRef | null;
+  createdAt: string;
+  appliedAt: string | null;
+}
+export interface AdjustmentDetail extends AdjustmentSummary {
+  notes: string | null;
+  appliedBy: ActorRef | null;
+  cancelledBy: ActorRef | null;
+  cancelledAt: string | null;
+  updatedAt: string;
+  items: AdjustmentItemView[];
+}
+export interface AdjustmentPage {
+  items: AdjustmentSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface MovementView {
+  id: string;
+  variantId: string;
+  warehouseId: string;
+  sequence: number;
+  type: MovementType;
+  /** Con signo: `"-2"`. */
+  quantity: Quantity;
+  onHandAfter: Quantity;
+  line: number | null;
+  unitCost?: Cost | null; // †
+  averageCostAfter?: Cost | null; // †
+}
+export interface BalanceView {
+  variantId: string;
+  warehouseId: string;
+  onHand: Quantity;
+  averageCost?: Cost | null; // †
+}
+/** Respuesta de aplicar, enviar y recibir: un `balances` por movimiento, en el orden de `movements` (§5.5 paso 5). */
+export interface OperationResult<T> {
+  document: T;
+  movements: MovementView[];
+  balances: BalanceView[];
+}
+
+/** Interno: lo devuelven los servicios de comandos; el controlador pone la cabecera y responde `result` (§8.4). */
+export interface CommandOutcome<T> {
+  result: OperationResult<T>;
+  replayed: boolean;
+}

@@ -16,7 +16,11 @@ import {
   uniqueSuffix,
   type TestOrganization,
 } from './support/fixtures.js';
-import { createWarehouse, expectReconciled } from './support/inventory.js';
+import {
+  createWarehouse,
+  expectReconciled,
+  newKey,
+} from './support/inventory.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 
@@ -420,6 +424,48 @@ describe('Inventario: almacenes (e2e)', () => {
       expect(back.body.isActive).toBe(true);
       await post(`/warehouses/${w.id}/reactivate`).expect(200);
       expect(await countAudit(prisma, 'warehouses.reactivated', w.id)).toBe(1);
+    });
+
+    it('desactivado: 400 en documentos nuevos y 409 al aplicar un borrador que lo usa', async () => {
+      const w = await createWarehouse(server, token, org.branchId, code('dc'));
+      const variant = await newVariant();
+      const draft = await post('/inventory/adjustments')
+        .send({
+          warehouseId: w.id,
+          reason: 'correction',
+          items: [
+            {
+              variantId: variant,
+              quantity: '2',
+              direction: 'inbound',
+              unitCost: '1.0000',
+            },
+          ],
+        })
+        .expect(201);
+      await post(`/warehouses/${w.id}/deactivate`).expect(200);
+      const applied = await post(
+        `/inventory/adjustments/${draft.body.id}/apply`,
+      )
+        .set('Idempotency-Key', newKey())
+        .expect(409);
+      expect(applied.body.errorCode).toBe('invalid_warehouse');
+      expect(
+        await prisma.inventoryMovement.count({
+          where: { adjustmentId: draft.body.id },
+        }),
+      ).toBe(0);
+      const created = await post('/inventory/adjustments')
+        .send({
+          warehouseId: w.id,
+          reason: 'damage',
+          items: [{ variantId: variant, quantity: '1' }],
+        })
+        .expect(400);
+      expect(created.body.errorCode).toBe('invalid_warehouse');
+      // Sigue consultable.
+      await get(`/inventory/adjustments/${draft.body.id}`).expect(200);
+      await get(`/warehouses/${w.id}`).expect(200);
     });
 
     it('reactivar con la sucursal inactiva → 400 invalid_branch', async () => {

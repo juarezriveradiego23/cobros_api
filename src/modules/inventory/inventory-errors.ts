@@ -107,32 +107,75 @@ export const initialStockExists = (line: number | undefined, sku: string) =>
     },
     { errorCode: 'initial_stock_exists' },
   );
+
 export const warehouseNotFound = () =>
   new NotFoundException('El almacén no existe', {
     errorCode: 'warehouse_not_found',
   });
+
 export const invalidBranch = () =>
   new BadRequestException('La sucursal no existe o está inactiva', {
     errorCode: 'invalid_branch',
   });
+
 /** `PATCH /warehouses/:id { isDefault: true }` sobre un almacén inactivo (design §5.7). */
 export const inactiveDefaultWarehouse = () =>
   new ConflictException(
     'No se puede marcar como predeterminado un almacén inactivo; reactívalo primero',
     { errorCode: 'invalid_warehouse' },
   );
+
 export const warehouseIsDefault = () =>
   new ConflictException(
     'No se puede desactivar el almacén predeterminado; marca otro primero',
     { errorCode: 'warehouse_is_default' },
   );
+
 export const warehouseHasStock = () =>
   new ConflictException(
     'El almacén tiene existencias o reservas; déjalas en cero antes de desactivarlo',
     { errorCode: 'warehouse_has_stock' },
   );
+
 export const warehouseHasOpenTransfers = () =>
   new ConflictException(
     'El almacén tiene transferencias enviadas sin recibir',
     { errorCode: 'warehouse_has_open_transfers' },
+  );
+
+export const adjustmentNotFound = () =>
+  new NotFoundException('El ajuste no existe', {
+    errorCode: 'adjustment_not_found',
+  });
+
+export const transferNotFound = () =>
+  new NotFoundException('La transferencia no existe', {
+    errorCode: 'transfer_not_found',
+  });
+
+export const invalidTransferWarehouses = () =>
+  new BadRequestException(
+    'El almacén de origen y el de destino deben ser distintos',
+    { errorCode: 'invalid_transfer_warehouses' },
+  );
+
+/** Estado de un documento en los mensajes. */
+const STATUS_LABELS: Record<string, string> = {
+  draft: 'en borrador',
+  applied: 'aplicado',
+  sent: 'enviado',
+  received: 'recibido',
+  cancelled: 'cancelado',
+};
+
+export const invalidDocumentState = (status: string) =>
+  new ConflictException(
+    `El documento está ${STATUS_LABELS[status] ?? status} y no admite esta operación`,
+    { errorCode: 'invalid_document_state' },
+  );
+
+export const idempotencyKeyReused = () =>
+  new ConflictException(
+    'Esa clave de idempotencia ya se usó en otra operación',
+    { errorCode: 'idempotency_key_reused' },
   );

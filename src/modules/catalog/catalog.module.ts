@@ -56,6 +56,7 @@ import { VariantsService } from './variants.service.js';
     CategoriesService,
     BrandsService,
   ],
-  exports: [CatalogTx],
+  // SequencesService: folios de ajustes y transferencias del inventario.
+  exports: [CatalogTx, SequencesService],
 })
 export class CatalogModule {}

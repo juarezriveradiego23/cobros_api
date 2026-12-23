@@ -5,7 +5,8 @@ import {
 } from '@nestjs/common';
 import type { Tx } from './catalog-tx.js';
 
-export type SequenceCode = 'internal_barcode' | 'sku';
+export type SequenceCode =
+  'internal_barcode' | 'sku' | 'stock_adjustment' | 'stock_transfer';
 
 /** Candidatos descartados seguidos antes de rendirse (500). */
 export const MAX_SEQUENCE_ATTEMPTS = 1000;
