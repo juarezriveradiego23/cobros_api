@@ -80,7 +80,9 @@ describe('CatalogTx.write', () => {
 
   it('pasa el timeout por defecto (5 s) o el indicado', async () => {
     const prisma = {
-      $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({})),
+      $transaction: vi.fn(
+        (fn: (tx: unknown) => Promise<unknown>, _options?: unknown) => fn({}),
+      ),
     };
     const catalogTx = new CatalogTx(prisma as unknown as PrismaService);
     await expect(catalogTx.write(() => Promise.resolve(1))).resolves.toBe(1);
