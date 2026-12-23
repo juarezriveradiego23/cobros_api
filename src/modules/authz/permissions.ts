@@ -22,6 +22,12 @@ export const PERMISSIONS = {
   CATEGORIES_MANAGE: 'categories.manage',
   BRANDS_MANAGE: 'brands.manage',
   UNITS_MANAGE: 'units.manage',
+  INVENTORY_READ: 'inventory.read',
+  INVENTORY_ADJUST: 'inventory.adjust',
+  INVENTORY_TRANSFER: 'inventory.transfer',
+  // `inventory.costs.read` no cabe: permissions_code_check admite un solo punto.
+  INVENTORY_READ_COSTS: 'inventory.read_costs',
+  WAREHOUSES_MANAGE: 'warehouses.manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -48,6 +54,14 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'categories.manage': 'Administrar categorías',
   'brands.manage': 'Administrar marcas',
   'units.manage': 'Administrar unidades de medida',
+  'inventory.read':
+    'Ver existencias, kardex, ajustes, transferencias y almacenes',
+  'inventory.adjust':
+    'Crear, editar, aplicar y cancelar ajustes; fijar mínimos',
+  'inventory.transfer':
+    'Crear, editar, enviar, recibir y cancelar transferencias',
+  'inventory.read_costs': 'Ver y capturar costos de inventario',
+  'warehouses.manage': 'Dar de alta, editar, desactivar y reactivar almacenes',
 };
 
 /** Roles que el seed crea en cada organización (`is_system = true`). */
@@ -76,12 +90,14 @@ export type SystemRoleCode = keyof typeof SYSTEM_ROLES;
 export const ADMIN_ROLE_CODE: SystemRoleCode = 'admin';
 
 /**
- * Permisos de cada rol de sistema. El Gerente tiene todo el catálogo pero no
- * `roles.manage` (no administra a los administradores). El Cajero solo
- * consulta el catálogo y el Almacenista además da de alta y edita productos,
- * sin precios, perfil de IVA ni desactivaciones. Cajero y Almacenista son
- * subconjuntos del Gerente, así que este los puede administrar. Recibirán
- * `sales.*` e `inventory.*` en sus módulos.
+ * Permisos de cada rol de sistema. El Gerente tiene todo el catálogo y todo
+ * el inventario pero no `roles.manage` (no administra a los administradores).
+ * El Cajero solo consulta el catálogo y las existencias. El Almacenista además
+ * da de alta y edita productos (sin precios, perfil de IVA ni
+ * desactivaciones) y opera el inventario (ajustes, transferencias y costos),
+ * sin administrar almacenes. Cajero y Almacenista son subconjuntos del
+ * Gerente, así que este los puede administrar. Cada módulo nuevo agrega aquí
+ * sus permisos y mantiene esa regla.
  */
 export const ROLE_MATRIX: Record<SystemRoleCode, readonly Permission[]> = {
   admin: ALL_PERMISSIONS,
@@ -101,11 +117,20 @@ export const ROLE_MATRIX: Record<SystemRoleCode, readonly Permission[]> = {
     PERMISSIONS.CATEGORIES_MANAGE,
     PERMISSIONS.BRANDS_MANAGE,
     PERMISSIONS.UNITS_MANAGE,
+    PERMISSIONS.INVENTORY_READ,
+    PERMISSIONS.INVENTORY_ADJUST,
+    PERMISSIONS.INVENTORY_TRANSFER,
+    PERMISSIONS.INVENTORY_READ_COSTS,
+    PERMISSIONS.WAREHOUSES_MANAGE,
   ],
-  cashier: [PERMISSIONS.PRODUCTS_READ],
+  cashier: [PERMISSIONS.PRODUCTS_READ, PERMISSIONS.INVENTORY_READ],
   warehouse_keeper: [
     PERMISSIONS.PRODUCTS_READ,
     PERMISSIONS.PRODUCTS_CREATE,
     PERMISSIONS.PRODUCTS_UPDATE,
+    PERMISSIONS.INVENTORY_READ,
+    PERMISSIONS.INVENTORY_ADJUST,
+    PERMISSIONS.INVENTORY_TRANSFER,
+    PERMISSIONS.INVENTORY_READ_COSTS,
   ],
 };
