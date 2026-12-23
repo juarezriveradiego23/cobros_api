@@ -8,6 +8,13 @@ import {
   SYSTEM_ROLES,
   type SystemRoleCode,
 } from '../../modules/authz/permissions.js';
+import {
+  type CatalogSeedSummary,
+  DEMO_B_CATALOG,
+  DEMO_CATALOG,
+  seedCatalogSample,
+  seedUnits,
+} from './catalog-seed.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -33,6 +40,11 @@ export interface OrganizationSeedSummary {
   existing: string[];
   /** Cambios sobre algo que ya existía (p. ej. la matriz de un rol). */
   updated: string[];
+  /**
+   * Catálogo de ejemplo: productos creados y saltados (su primer SKU ya
+   * existía). Solo en las organizaciones que lo reciben (`demo`, `demo-b`).
+   */
+  catalog?: CatalogSeedSummary;
 }
 
 export interface SeedSummary {
@@ -78,9 +90,9 @@ export async function seedPermissions(
 }
 
 /**
- * Pasos 2 a 6 para una organización: la organización, la sucursal `matriz`,
+ * Pasos 2 a 7 para una organización: la organización, la sucursal `matriz`,
  * el almacén `principal` (por defecto), los roles de sistema con sus permisos
- * exactamente como ROLE_MATRIX y el usuario `admin`. El admin solo se crea si
+ * exactamente como ROLE_MATRIX, el usuario `admin` y las unidades de medida. El admin solo se crea si
  * no existe; si existe, no se toca su PIN, estado ni bloqueo y solo se asegura
  * que tenga el rol `admin`. Los permisos deben existir (seedPermissions).
  */
@@ -235,6 +247,9 @@ export async function seedOrganization(
     created.push('usuario admin');
   }
 
+  // 7. Unidades de medida (no pisa las que el usuario editó).
+  track('unidades', await seedUnits(tx, organizationId));
+
   return { code: options.code, organizationId, created, existing, updated };
 }
 
@@ -249,19 +264,27 @@ export async function seed(
   return prisma.$transaction(
     async (tx) => {
       const permissions = await seedPermissions(tx);
-      const organizations = [
-        await seedOrganization(tx, {
-          ...DEMO_ORGANIZATION,
-          adminPin: options.adminPin,
-        }),
-      ];
+      const demo = await seedOrganization(tx, {
+        ...DEMO_ORGANIZATION,
+        adminPin: options.adminPin,
+      });
+      demo.catalog = await seedCatalogSample(
+        tx,
+        demo.organizationId,
+        DEMO_CATALOG,
+      );
+      const organizations = [demo];
       if (options.extraOrganization) {
-        organizations.push(
-          await seedOrganization(tx, {
-            ...EXTRA_ORGANIZATION,
-            adminPin: options.adminPin,
-          }),
+        const extra = await seedOrganization(tx, {
+          ...EXTRA_ORGANIZATION,
+          adminPin: options.adminPin,
+        });
+        extra.catalog = await seedCatalogSample(
+          tx,
+          extra.organizationId,
+          DEMO_B_CATALOG,
         );
+        organizations.push(extra);
       }
       return { permissions, organizations };
     },

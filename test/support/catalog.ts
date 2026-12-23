@@ -79,8 +79,8 @@ const SEED_UNITS: Record<
 };
 
 /**
- * Id de la unidad `code` de la organización. Si todavía no existe (el seed de
- * unidades llega con el seed del catálogo), la crea con los valores de §5.8.
+ * Id de la unidad `code` de la organización. `createOrganization` ya siembra
+ * las unidades (seedUnits); si faltara, la crea con los valores de §5.8.
  */
 export async function unitId(
   prisma: PrismaClient,
