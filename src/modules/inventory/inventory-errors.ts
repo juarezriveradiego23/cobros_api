@@ -1,4 +1,8 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 
 /**
  * Errores del inventario con su `errorCode` (design §9.5). Los que
@@ -102,4 +106,33 @@ export const initialStockExists = (line: number | undefined, sku: string) =>
       sku,
     },
     { errorCode: 'initial_stock_exists' },
+  );
+export const warehouseNotFound = () =>
+  new NotFoundException('El almacén no existe', {
+    errorCode: 'warehouse_not_found',
+  });
+export const invalidBranch = () =>
+  new BadRequestException('La sucursal no existe o está inactiva', {
+    errorCode: 'invalid_branch',
+  });
+/** `PATCH /warehouses/:id { isDefault: true }` sobre un almacén inactivo (design §5.7). */
+export const inactiveDefaultWarehouse = () =>
+  new ConflictException(
+    'No se puede marcar como predeterminado un almacén inactivo; reactívalo primero',
+    { errorCode: 'invalid_warehouse' },
+  );
+export const warehouseIsDefault = () =>
+  new ConflictException(
+    'No se puede desactivar el almacén predeterminado; marca otro primero',
+    { errorCode: 'warehouse_is_default' },
+  );
+export const warehouseHasStock = () =>
+  new ConflictException(
+    'El almacén tiene existencias o reservas; déjalas en cero antes de desactivarlo',
+    { errorCode: 'warehouse_has_stock' },
+  );
+export const warehouseHasOpenTransfers = () =>
+  new ConflictException(
+    'El almacén tiene transferencias enviadas sin recibir',
+    { errorCode: 'warehouse_has_open_transfers' },
   );

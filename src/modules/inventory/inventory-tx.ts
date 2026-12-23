@@ -11,11 +11,36 @@ import {
   mapConstraintError,
 } from '../../common/prisma-errors.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import type { AuditEntry } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import type { Permission } from '../authz/permissions.js';
-import { isWriteConflict, type Tx } from '../catalog/catalog-tx.js';
+import {
+  isWriteConflict,
+  type RequestContext,
+  type Tx,
+} from '../catalog/catalog-tx.js';
 
-export type { Tx };
+export type { RequestContext, Tx };
+
+/** Fila de auditoría de una operación del inventario (design §11), como `catalogAuditEntry`. */
+export function inventoryAuditEntry(
+  actor: AuthUser,
+  context: RequestContext,
+  action: string,
+  entityType: string,
+  entityId: string,
+  metadata: Record<string, unknown>,
+): AuditEntry {
+  return {
+    organizationId: actor.organizationId,
+    actorUserId: actor.id,
+    action,
+    entityType,
+    entityId,
+    metadata,
+    ...context,
+  };
+}
 
 /** Tiempo máximo de una transacción del inventario si no se indica otro. */
 export const DEFAULT_INVENTORY_TX_TIMEOUT = 5_000;
