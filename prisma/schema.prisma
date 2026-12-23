@@ -57,10 +57,15 @@ model Organization {
   createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branches  Branch[]
-  users     User[]
-  roles     Role[]
-  auditLogs AuditLog[]
+  branches   Branch[]
+  users      User[]
+  roles      Role[]
+  auditLogs  AuditLog[]
+  units      Unit[]
+  categories Category[]
+  brands     Brand[]
+  products   Product[]
+  sequences  Sequence[]
 
   @@map("organizations")
 }
@@ -133,6 +138,15 @@ model User {
   grantedRoles     UserRole[]     @relation("UserRoleCreatedBy")
   refreshTokens    RefreshToken[]
   auditLogs        AuditLog[]
+
+  createdUnits         Unit[]
+  createdCategories    Category[]
+  createdBrands        Brand[]
+  createdProducts      Product[]
+  createdVariants      ProductVariant[]
+  createdPrices        ProductPrice[]
+  createdBarcodes      Barcode[]
+  createdProductImages ProductImage[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, username], map: "users_org_username_key")
@@ -268,4 +282,260 @@ model AuditLog {
   @@index([organizationId, createdAt(sort: Desc)])
   @@index([organizationId, entityType, entityId])
   @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo (fase 4)
+// ---------------------------------------------------------------------------
+
+enum TaxProfile {
+  IVA_16
+  IVA_8
+  IVA_0
+  EXENTO
+
+  @@map("tax_profile")
+}
+
+/// IEPS previsto y deshabilitado: ninguna ruta lo lee ni lo escribe.
+enum IepsFactor {
+  tasa
+  cuota
+
+  @@map("ieps_factor")
+}
+
+enum PriceChangeReason {
+  initial
+  price_changed
+  tax_profile_changed
+
+  @@map("price_change_reason")
+}
+
+enum BarcodeSource {
+  captured
+  generated
+
+  @@map("barcode_source")
+}
+
+/// Secuencias por organización (`internal_barcode`, `sku`). Se incrementan con
+/// INSERT … ON CONFLICT DO UPDATE … RETURNING dentro de la transacción del alta.
+model Sequence {
+  organizationId String   @map("organization_id") @db.Uuid
+  code           String
+  nextValue      BigInt   @default(1) @map("next_value")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@id([organizationId, code])
+  @@map("sequences")
+}
+
+model Unit {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  code           String   @db.Citext
+  name           String
+  symbol         String
+  allowsFraction Boolean  @map("allows_fraction")
+  precision      Int      @db.SmallInt
+  satUnitKey     String?  @map("sat_unit_key")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdById    String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User?        @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  products     Product[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code], map: "units_org_code_key")
+  @@index([organizationId, updatedAt])
+  @@map("units")
+}
+
+model Category {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  parentId       String?  @map("parent_id") @db.Uuid
+  name           String   @db.Citext
+  isActive       Boolean  @default(true) @map("is_active")
+  createdById    String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  parent       Category?    @relation("CategoryTree", fields: [organizationId, parentId], references: [organizationId, id], onDelete: Restrict, map: "categories_org_parent_fkey")
+  children     Category[]   @relation("CategoryTree")
+  createdBy    User?        @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  products     Product[]
+
+  @@unique([organizationId, id])
+  // Hermanas con padre: (org, parent, name). Las raíces (parent NULL) no chocan
+  // en ese único porque NULL es distinto de NULL; las cubre el parcial.
+  @@unique([organizationId, parentId, name], map: "categories_org_parent_name_key")
+  @@unique([organizationId, name], where: raw("parent_id IS NULL"), map: "categories_org_root_name_key")
+  @@index([organizationId, updatedAt])
+  @@map("categories")
+}
+
+model Brand {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.Citext
+  isActive       Boolean  @default(true) @map("is_active")
+  createdById    String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User?        @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  products     Product[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, name], map: "brands_org_name_key")
+  @@index([organizationId, updatedAt])
+  @@map("brands")
+}
+
+model Product {
+  id             String      @id @default(uuid(7)) @db.Uuid
+  organizationId String      @map("organization_id") @db.Uuid
+  name           String
+  /// normalizeSearchText(name): minúsculas, sin acentos, espacios simples.
+  searchName     String      @map("search_name")
+  description    String?
+  categoryId     String?     @map("category_id") @db.Uuid
+  brandId        String?     @map("brand_id") @db.Uuid
+  unitId         String      @map("unit_id") @db.Uuid
+  taxProfile     TaxProfile  @default(IVA_16) @map("tax_profile")
+  satProductKey  String?     @map("sat_product_key")
+  satUnitKey     String?     @map("sat_unit_key")
+  /// IEPS previsto, deshabilitado: siempre NULL en esta fase.
+  iepsFactor     IepsFactor? @map("ieps_factor")
+  iepsValue      Decimal?    @map("ieps_value") @db.Decimal(12, 6)
+  isActive       Boolean     @default(true) @map("is_active")
+  createdById    String?     @map("created_by") @db.Uuid
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  category     Category?        @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict, map: "products_org_category_fkey")
+  brand        Brand?           @relation(fields: [organizationId, brandId], references: [organizationId, id], onDelete: Restrict, map: "products_org_brand_fkey")
+  unit         Unit             @relation(fields: [organizationId, unitId], references: [organizationId, id], onDelete: Restrict, map: "products_org_unit_fkey")
+  createdBy    User?            @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  variants     ProductVariant[]
+  images       ProductImage[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, isActive, name])
+  @@index([organizationId, categoryId])
+  @@index([organizationId, brandId])
+  @@index([organizationId, updatedAt])
+  @@index([searchName(ops: raw("gin_trgm_ops"))], type: Gin, map: "products_search_name_trgm_idx")
+  @@map("products")
+}
+
+model ProductVariant {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  productId      String   @map("product_id") @db.Uuid
+  name           String
+  sku            String   @db.Citext
+  /// [{ "name": "talla", "value": "M" }], a lo sumo 5.
+  attributes     Json     @default("[]") @db.JsonB
+  isActive       Boolean  @default(true) @map("is_active")
+  createdById    String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  product   Product        @relation(fields: [organizationId, productId], references: [organizationId, id], onDelete: Restrict)
+  createdBy User?          @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  prices    ProductPrice[]
+  barcodes  Barcode[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, sku], map: "product_variants_org_sku_key")
+  @@index([organizationId, productId])
+  @@index([organizationId, updatedAt])
+  @@map("product_variants")
+}
+
+/// Precio público con IVA incluido. Filas inmutables salvo `valid_to` al cerrarse.
+model ProductPrice {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  organizationId String            @map("organization_id") @db.Uuid
+  variantId      String            @map("variant_id") @db.Uuid
+  price          Decimal           @db.Decimal(14, 2)
+  taxProfile     TaxProfile        @map("tax_profile")
+  taxRate        Decimal           @map("tax_rate") @db.Decimal(5, 4)
+  base           Decimal           @db.Decimal(14, 2)
+  tax            Decimal           @db.Decimal(14, 2)
+  reason         PriceChangeReason
+  validFrom      DateTime          @map("valid_from") @db.Timestamptz(3)
+  validTo        DateTime?         @map("valid_to") @db.Timestamptz(3)
+  createdById    String?           @map("created_by") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  variant   ProductVariant @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict)
+  createdBy User?          @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([variantId], where: { validTo: null }, map: "product_prices_one_current_key")
+  @@index([organizationId, variantId, validFrom(sort: Desc)])
+  @@index([organizationId, updatedAt])
+  @@map("product_prices")
+}
+
+model Barcode {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  variantId      String        @map("variant_id") @db.Uuid
+  code           String
+  isPrimary      Boolean       @default(false) @map("is_primary")
+  source         BarcodeSource
+  createdById    String?       @map("created_by") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  variant   ProductVariant @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict)
+  createdBy User?          @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  // Búsqueda exacta del POS: WHERE organization_id = $1 AND code = $2 (Index Scan verificado).
+  @@unique([organizationId, code], map: "barcodes_org_code_key")
+  @@unique([variantId], where: { isPrimary: true }, map: "barcodes_one_primary_key")
+  @@index([organizationId, variantId])
+  @@index([organizationId, updatedAt])
+  @@index([code(ops: raw("gin_trgm_ops"))], type: Gin, map: "barcodes_code_trgm_idx")
+  @@map("barcodes")
+}
+
+model ProductImage {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  productId      String   @map("product_id") @db.Uuid
+  objectKey      String   @unique @map("object_key")
+  contentType    String   @map("content_type")
+  sizeBytes      Int      @map("size_bytes")
+  position       Int      @db.SmallInt
+  isPrimary      Boolean  @default(false) @map("is_primary")
+  createdById    String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  product   Product @relation(fields: [organizationId, productId], references: [organizationId, id], onDelete: Restrict)
+  createdBy User?   @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([productId], where: { isPrimary: true }, map: "product_images_one_primary_key")
+  @@index([organizationId, productId, position])
+  @@index([organizationId, updatedAt])
+  @@map("product_images")
 }

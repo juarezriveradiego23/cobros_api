@@ -18,6 +18,7 @@ npm run prisma:studio    # explorador web de datos
 | ------------ | --------------------------------------------- |
 | `init_infra` | `CREATE EXTENSION IF NOT EXISTS citext;`      |
 | `auth_rbac`  | Organizaciones, usuarios, roles y auditoría (abajo) |
+| `catalog`    | `CREATE EXTENSION IF NOT EXISTS pg_trgm;` y las tablas del catálogo de productos (abajo) |
 
 ### Flujo para migraciones con CHECK
 
@@ -76,6 +77,40 @@ Una restricción que no está en la tabla se relanza (500 y log `error`).
 aplica sobre `::text`); `failed_pin_attempts >= 0`; `session_version >= 1`; `pin_hash LIKE '$argon2id$%'`;
 `(status = 'inactive') = (deactivated_at IS NOT NULL)`; largo de `employee_number` entre 1 y 20.
 
+## Tablas de `catalog`
+
+Mismas convenciones que `auth_rbac`: PK `uuid` v7 (salvo `sequences`, PK compuesta), `timestamptz(3)`,
+`UNIQUE(organization_id, id)` y FK compuestas `ON DELETE RESTRICT`. Las entidades raíz (`units`, `categories`,
+`brands`, `products`, `sequences`) tienen FK directa a `organizations`; las hijas cuelgan del padre por FK
+compuesta. `created_by` apunta a `users` por `(organization_id, created_by)`. No hay borrado físico salvo en
+`barcodes` y `product_images`. Las ocho tablas que el POS descargará llevan índice `(organization_id, updated_at)`
+para el futuro `/sync/pull`; `sequences` no (es estado del servidor).
+
+| Tabla | Para qué | Restricciones principales |
+| --- | --- | --- |
+| `sequences` | Contadores por organización (`internal_barcode`, `sku`), incrementados con `INSERT … ON CONFLICT DO UPDATE … RETURNING` | PK `(organization_id, code)` |
+| `units` | Unidades de medida (`pza`, `kg`, …) con fracción y precisión | `units_org_code_key` = `UNIQUE(organization_id, code)` (`citext`) |
+| `categories` | Árbol de categorías (hasta 3 niveles) | `categories_org_parent_name_key` = `UNIQUE(organization_id, parent_id, name)`; `categories_org_root_name_key` = `UNIQUE(organization_id, name) WHERE parent_id IS NULL` (parcial, raíces); FK `categories_org_parent_fkey` |
+| `brands` | Marcas | `brands_org_name_key` = `UNIQUE(organization_id, name)` (`citext`) |
+| `products` | Producto: nombre, `search_name` normalizado, perfil de IVA (`tax_profile`), claves SAT, IEPS previsto (siempre NULL) | FK `products_org_category_fkey`, `products_org_brand_fkey`, `products_org_unit_fkey`; GIN trigram `products_search_name_trgm_idx` |
+| `product_variants` | Variantes con SKU y atributos (`jsonb`, máx. 5) | `product_variants_org_sku_key` = `UNIQUE(organization_id, sku)` (`citext`) |
+| `product_prices` | Historial de precios con IVA incluido (`price`, `base`, `tax`, `tax_rate`, `valid_from`/`valid_to`); filas inmutables salvo `valid_to` | `product_prices_one_current_key` = un solo precio vigente por variante (`UNIQUE(variant_id) WHERE valid_to IS NULL`); índice `(organization_id, variant_id, valid_from DESC)` |
+| `barcodes` | Códigos de barras de una variante (`captured`/`generated`), distinguen mayúsculas | `barcodes_org_code_key` = `UNIQUE(organization_id, code)`; `barcodes_one_primary_key` = un principal por variante (parcial); GIN trigram `barcodes_code_trgm_idx` |
+| `product_images` | Metadatos de imágenes en S3/MinIO (`object_key`, tipo, tamaño, posición) | `UNIQUE(object_key)`; `product_images_one_primary_key` = una principal por producto (parcial) |
+
+Enums: `tax_profile` (`IVA_16`, `IVA_8`, `IVA_0`, `EXENTO`), `ieps_factor` (`tasa`, `cuota`; sin uso en esta
+fase), `price_change_reason` (`initial`, `price_changed`, `tax_profile_changed`), `barcode_source`
+(`captured`, `generated`).
+
+**CHECK manuales** (al final de `migration.sql`): formato de `sequences.code`, `units.code`, `sku` y
+`barcodes.code`; largo de nombres (`units`, `categories`, `brands`, `products`, `product_variants`), `symbol` y
+`description`; `allows_fraction ⇔ precision` 1–3 (o 0 sin fracción); claves SAT (`sat_unit_key`
+`^[A-Z0-9]{1,3}$`, `sat_product_key` de 8 dígitos); IEPS (`ieps_factor` y `ieps_value` juntos y `>= 0`);
+`attributes` arreglo de a lo sumo 5; precio entre 0.01 y 9 999 999.99 con `base + tax = price`; tasa acorde al
+perfil (`IVA_0`/`EXENTO` con tasa e IVA 0); `valid_to >= valid_from`; códigos generados `^20[0-9]{11}$`; tipo de
+imagen JPEG/PNG/WebP, tamaño `> 0`, `position >= 0` y `object_key` con prefijo `<organization_id>/`;
+`categories.parent_id <> id`; `sequences.next_value >= 1`.
+
 ## Seed
 
 `npm run db:seed` (`prisma db seed` → `jiti prisma/seed.ts`) es idempotente: se puede correr varias veces y deja
@@ -86,10 +121,18 @@ uno solo para desarrollo). Crea o actualiza:
 - la organización `demo` con la sucursal `matriz` y el almacén `principal` (por defecto),
 - los cuatro roles de sistema con sus permisos exactamente como `ROLE_MATRIX`,
 - el usuario `admin` (empleado `ADM-001`, rol `admin`, `must_change_pin = true`) **solo si no existe**. Si ya
-  existe no toca su PIN, estado ni bloqueo.
+  existe no toca su PIN, estado ni bloqueo,
+- las ocho unidades de medida (`pza`, `kg`, `g`, `l`, `ml`, `m`, `caja`, `paq`; no pisa las que ya existan),
+- un catálogo de ejemplo de 5 productos (`src/database/seed/catalog-seed.ts`, `DEMO_CATALOG`) con categorías,
+  marcas, variantes, precio inicial y códigos EAN-13. Un producto se identifica por el SKU de su primera
+  variante: si ya existe, se salta completo (no se actualiza). No se audita.
 
 Con `SEED_EXTRA_ORGANIZATION=true` repite lo mismo para `demo-b` (solo para probar el aislamiento entre
-organizaciones en local).
+organizaciones en local), con otro catálogo de 4 productos (`DEMO_B_CATALOG`) sin nombres, SKU ni códigos en
+común con el de `demo`. El resumen impreso agrega `catálogo: N creados, M ya existían` por organización.
+
+`npm run db:seed:qa` crea los usuarios de prueba de `demo-b` (ver `../05-testing/README.md`, "Credenciales de
+prueba").
 
 Las convenciones para los modelos futuros están en `../02-architecture/README.md`.
 

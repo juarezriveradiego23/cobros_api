@@ -1,6 +1,6 @@
 # Servicios locales de desarrollo. Las credenciales salen de .env
 # (copia .env.example a .env antes de levantar).
-#   npm run db:up      -> postgres + redis
+#   npm run db:up      -> postgres + redis + minio
 #   npm run api:docker -> además construye y levanta la API (perfil "api")
 name: cobros
 
@@ -39,6 +39,42 @@ services:
       timeout: 3s
       retries: 10
 
+  minio:
+    # Fork comunitario de MinIO (pgsty/minio, "Silo"): MinIO dejó de publicar
+    # imágenes de la edición comunitaria. Mismo binario, variables y CLI (mc).
+    # Fijada por tag y por digest del índice multi-arch (amd64/arm64): un tag
+    # de terceros se puede volver a publicar con otro contenido.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?define MINIO_ROOT_USER en .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?define MINIO_ROOT_PASSWORD en .env}
+      # Lo usa docker/minio/provision.sh (healthcheck).
+      # El bucket de pruebas sigue la misma regla que resolveTestBucket
+      # (test/support/test-storage.ts): S3_TEST_BUCKET o, si no está,
+      # "<S3_BUCKET>-test". Compose v2 admite la interpolación anidada
+      # (comprobado con `docker compose config`, v2.40.3).
+      COBROS_BUCKETS: "${S3_BUCKET:?define S3_BUCKET en .env} ${S3_TEST_BUCKET:-${S3_BUCKET}-test}"
+      COBROS_ACCESS_KEY: ${S3_ACCESS_KEY:?define S3_ACCESS_KEY en .env}
+      COBROS_SECRET_KEY: ${S3_SECRET_KEY:?define S3_SECRET_KEY en .env}
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"          # API S3
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"  # consola web
+    volumes:
+      - miniodata:/data
+      - ./docker/minio:/cobros:ro
+    healthcheck:
+      # Healthy solo cuando existen los buckets, el usuario de la API y su
+      # política. No se usa un contenedor "init" porque `docker compose up
+      # --wait` falla cuando un contenedor termina, aunque sea con código 0.
+      test: ["CMD", "sh", "/cobros/provision.sh"]
+      interval: 30s
+      timeout: 20s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
   api:
     profiles: ["api"]
     build:
@@ -50,10 +86,13 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      S3_ENDPOINT: http://minio:9000
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
@@ -61,3 +100,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  miniodata:

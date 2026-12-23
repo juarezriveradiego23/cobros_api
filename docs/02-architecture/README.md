@@ -7,17 +7,20 @@
 | API (este repo)   | NestJS 12 (ESM, TypeScript estricto), Node.js 24                           |
 | Base de datos     | PostgreSQL 18 con Prisma 7 (adaptador `@prisma/adapter-pg`)                |
 | Caché y colas     | Redis 8 con BullMQ                                                         |
+| Imágenes          | S3 o compatible con `@nestjs/storage` (`S3Disk`); en local, MinIO           |
 | Cliente           | Flutter (`cobros_front`): web, Android, iOS, Windows, macOS y Linux        |
 | Cliente sin red   | Base local Drift (SQLite) en el cliente, sincronización con la API          |
 | Errores en prod.  | Sentry (pendiente de configurar cuando haya servidor)                      |
 | Proxy inverso     | nginx (pendiente, ver `docker/`)                                           |
 
-Por ahora todo corre en local: PostgreSQL y Redis en Docker, la API en el host.
+Por ahora todo corre en local: PostgreSQL, Redis y MinIO en Docker, la API en el host.
 
 ## Documentos
 
 - [Autenticación y autorización](auth.md): contexto organizacional, guards en orden, sesiones y `sv`,
   cookie web y CSRF, orígenes permitidos, limitación de una pestaña y nota offline.
+- [Almacenamiento de imágenes](almacenamiento.md): `@nestjs/storage` con `S3Disk`, MinIO (fork y por qué),
+  proxy autenticado de imágenes, claves, aislamiento, CORS y preparación offline del catálogo.
 
 ## Estructura del código
 
@@ -31,11 +34,14 @@ src/
   database/          PrismaService (cliente Prisma con adaptador pg) y seed
   redis/             cliente ioredis compartido (token REDIS_CLIENT)
   queues/            conexión de BullMQ (sin colas todavía)
-  modules/           módulos de negocio: auth, authz, users, roles, branches, audit, health
+  storage/           disco de imágenes (S3Disk) para StorageModule
+  modules/           módulos de negocio: auth, authz, users, roles, branches, audit, health, catalog
+                     (catalog/domain: reglas puras de IVA, dinero, EAN-13, búsqueda y categorías)
   generated/prisma/  cliente Prisma generado (no se versiona)
 prisma/
-  schema.prisma      esquema (organizaciones, usuarios, roles, auditoría)
+  schema.prisma      esquema (organizaciones, usuarios, roles, auditoría, catálogo)
   seed.ts            entrada de npm run db:seed
+  seed-qa.ts         entrada de npm run db:seed:qa (usuarios de prueba de demo-b)
   migrations/        migraciones SQL
 test/                pruebas e2e
 ```
