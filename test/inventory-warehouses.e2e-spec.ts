@@ -20,6 +20,7 @@ import {
   createWarehouse,
   expectReconciled,
   newKey,
+  stockIn,
 } from './support/inventory.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
@@ -466,6 +467,48 @@ describe('Inventario: almacenes (e2e)', () => {
       // Sigue consultable.
       await get(`/inventory/adjustments/${draft.body.id}`).expect(200);
       await get(`/warehouses/${w.id}`).expect(200);
+    });
+
+    it('con una transferencia enviada sin recibir → 409 warehouse_has_open_transfers (origen y destino)', async () => {
+      const source = await createWarehouse(
+        server,
+        token,
+        org.branchId,
+        code('ts'),
+      );
+      const dest = await createWarehouse(
+        server,
+        token,
+        org.branchId,
+        code('td'),
+      );
+      const variant = await newVariant();
+      await stockIn(server, token, source.id, [
+        { variantId: variant, quantity: '2', unitCost: '1.0000' },
+      ]);
+      const transfer = await post('/inventory/transfers')
+        .send({
+          sourceWarehouseId: source.id,
+          destinationWarehouseId: dest.id,
+          items: [{ variantId: variant, quantity: '2' }],
+        })
+        .expect(201);
+      await post(`/inventory/transfers/${transfer.body.id}/send`)
+        .set('Idempotency-Key', newKey())
+        .expect(200);
+      // Los dos quedan con existencia 0 (el origen envió todo; el destino no ha recibido).
+      for (const w of [source, dest]) {
+        const res = await post(`/warehouses/${w.id}/deactivate`).expect(409);
+        expect(res.body.errorCode).toBe('warehouse_has_open_transfers');
+      }
+      await post(`/inventory/transfers/${transfer.body.id}/receive`)
+        .set('Idempotency-Key', newKey())
+        .send({
+          items: [{ itemId: transfer.body.items[0].id, receivedQuantity: '0' }],
+        })
+        .expect(200);
+      await post(`/warehouses/${source.id}/deactivate`).expect(200);
+      await post(`/warehouses/${dest.id}/deactivate`).expect(200);
     });
 
     it('reactivar con la sucursal inactiva → 400 invalid_branch', async () => {

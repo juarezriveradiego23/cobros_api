@@ -99,6 +99,48 @@ export interface AdjustmentPage {
   pageSize: number;
 }
 
+export interface TransferItemView {
+  id: string;
+  line: number;
+  variant: VariantRef;
+  product: ProductRef;
+  unit: StockUnit;
+  quantity: Quantity;
+  receivedQuantity: Quantity | null;
+  shortageQuantity: Quantity | null;
+  sentUnitCost?: Cost | null; // †
+  shortageValue?: Amount | null; // †
+}
+export interface TransferSummary {
+  id: string;
+  folio: string;
+  source: WarehouseRef;
+  destination: WarehouseRef;
+  status: 'draft' | 'sent' | 'received' | 'cancelled';
+  itemCount: number;
+  createdBy: ActorRef | null;
+  createdAt: string;
+  sentAt: string | null;
+  receivedAt: string | null;
+}
+export interface TransferDetail extends TransferSummary {
+  notes: string | null;
+  sentBy: ActorRef | null;
+  receivedBy: ActorRef | null;
+  cancelledBy: ActorRef | null;
+  cancelledAt: string | null;
+  updatedAt: string;
+  items: TransferItemView[];
+  /** † `null` antes de recibir. */
+  shortageValueTotal?: Amount | null;
+}
+export interface TransferPage {
+  items: TransferSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export interface MovementView {
   id: string;
   variantId: string;

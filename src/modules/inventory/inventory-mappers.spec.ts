@@ -2,9 +2,11 @@ import { Prisma } from '../../generated/prisma/client.js';
 import {
   toAdjustmentDetail,
   toOperationResult,
+  toTransferDetail,
   type AdjustmentItemRow,
   type AdjustmentRow,
   type MovementRow,
+  type TransferRow,
 } from './inventory-mappers.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
@@ -222,6 +224,91 @@ describe('inventory-mappers', () => {
         quantity: '1.250',
         currentOnHand: '2.500',
       });
+    });
+  });
+
+  describe('transferencias', () => {
+    const transfer = (overrides: Partial<TransferRow> = {}): TransferRow => ({
+      id: 't1',
+      folio: 'TR-000001',
+      status: 'received',
+      notes: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+      sentAt: NOW,
+      receivedAt: NOW,
+      cancelledAt: null,
+      sourceWarehouse: {
+        id: 'w1',
+        code: 'principal',
+        name: 'P',
+        isActive: true,
+      },
+      destinationWarehouse: { id: 'w2', code: 'b', name: 'B', isActive: true },
+      createdBy: null,
+      sentBy: null,
+      receivedBy: null,
+      cancelledBy: null,
+      items: [
+        {
+          id: 'ti1',
+          lineNumber: 1,
+          variantId: 'v1',
+          quantity: d('4'),
+          sentUnitCost: d('10.5714'),
+          receivedQuantity: d('3'),
+          shortageQuantity: d('1'),
+          variant: variant(0),
+        },
+      ],
+      ...overrides,
+    });
+
+    it('faltante con valor a 2 decimales solo con inventory.read_costs', () => {
+      const withCosts = toTransferDetail(transfer(), { showCosts: true });
+      expect(withCosts.items[0]).toMatchObject({
+        quantity: '4',
+        receivedQuantity: '3',
+        shortageQuantity: '1',
+        sentUnitCost: '10.5714',
+        shortageValue: '10.57',
+      });
+      expect(withCosts.shortageValueTotal).toBe('10.57');
+      const without = toTransferDetail(transfer(), { showCosts: false });
+      expect(Object.keys(without)).not.toContain('shortageValueTotal');
+      expect(Object.keys(without.items[0])).not.toContain('sentUnitCost');
+      expect(Object.keys(without.items[0])).not.toContain('shortageValue');
+    });
+
+    it('"1.5" con precisión 0 sale "1.5" en una transferencia cancelada; total null antes de recibir', () => {
+      const detail = toTransferDetail(
+        transfer({
+          status: 'cancelled',
+          sentAt: null,
+          receivedAt: null,
+          cancelledAt: NOW,
+          items: [
+            {
+              id: 'ti1',
+              lineNumber: 1,
+              variantId: 'v1',
+              quantity: d('1.5'),
+              sentUnitCost: null,
+              receivedQuantity: null,
+              shortageQuantity: null,
+              variant: variant(0),
+            },
+          ],
+        }),
+        { showCosts: true },
+      );
+      expect(detail.items[0]).toMatchObject({
+        quantity: '1.5',
+        receivedQuantity: null,
+        sentUnitCost: null,
+        shortageValue: null,
+      });
+      expect(detail.shortageValueTotal).toBeNull();
     });
   });
 

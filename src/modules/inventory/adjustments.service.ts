@@ -31,6 +31,9 @@ import {
   type LedgerLine,
 } from './inventory-ledger.service.js';
 import {
+  ACTOR_SELECT as ACTOR,
+  VARIANT_SELECT,
+  WAREHOUSE_REF,
   showCosts,
   toAdjustmentDetail,
   toAdjustmentSummary,
@@ -56,27 +59,6 @@ import type {
 } from './inventory.types.js';
 
 type Decimal = Prisma.Decimal;
-
-const ACTOR = { select: { id: true, username: true } } as const;
-
-export const VARIANT_SELECT = {
-  id: true,
-  name: true,
-  sku: true,
-  isActive: true,
-  product: {
-    select: {
-      id: true,
-      name: true,
-      isActive: true,
-      unit: { select: { symbol: true, precision: true } },
-    },
-  },
-} as const;
-
-export const WAREHOUSE_REF = {
-  select: { id: true, code: true, name: true, isActive: true },
-} as const;
 
 const SUMMARY_INCLUDE = {
   warehouse: WAREHOUSE_REF,

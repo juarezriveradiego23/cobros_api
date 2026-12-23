@@ -7,18 +7,24 @@ import { InventoryLedgerService } from './inventory-ledger.service.js';
 import { InventoryOperationsService } from './inventory-operations.service.js';
 import { InventoryReconciliation } from './inventory-reconciliation.js';
 import { InventoryTx } from './inventory-tx.js';
+import { TransfersController } from './transfers.controller.js';
+import { TransfersService } from './transfers.service.js';
 import { WarehousesController } from './warehouses.controller.js';
 import { WarehousesService } from './warehouses.service.js';
 
 /**
- * Inventario (fase 4): almacenes, ajustes, libro de movimientos, saldos por
+ * Inventario (fase 4): almacenes, ajustes, transferencias, libro de movimientos, saldos por
  * variante y almacén y conciliación. Importa el catálogo por
  * `SequencesService` (folios). Exporta el ledger para ventas, compras y
  * sincronización.
  */
 @Module({
   imports: [AuditModule, CatalogModule],
-  controllers: [WarehousesController, AdjustmentsController],
+  controllers: [
+    WarehousesController,
+    AdjustmentsController,
+    TransfersController,
+  ],
   providers: [
     InventoryTx,
     InventoryLedgerService,
@@ -26,6 +32,7 @@ import { WarehousesService } from './warehouses.service.js';
     InventoryOperationsService,
     WarehousesService,
     AdjustmentsService,
+    TransfersService,
   ],
   exports: [InventoryLedgerService, InventoryReconciliation],
 })

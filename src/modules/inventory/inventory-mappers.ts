@@ -1,6 +1,7 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { PERMISSIONS } from '../authz/permissions.js';
+import { shortageValue } from './domain/costing.js';
 import { formatQuantity } from './domain/quantity.js';
 import type {
   ActorRef,
@@ -12,11 +13,36 @@ import type {
   MovementView,
   OperationResult,
   StockUnit,
+  TransferDetail,
+  TransferItemView,
+  TransferSummary,
   WarehouseInfo,
   WarehouseRef,
 } from './inventory.types.js';
 
 type Decimal = Prisma.Decimal;
+
+/** Selects de Prisma para las filas que leen los mappers. */
+export const ACTOR_SELECT = { select: { id: true, username: true } } as const;
+
+export const VARIANT_SELECT = {
+  id: true,
+  name: true,
+  sku: true,
+  isActive: true,
+  product: {
+    select: {
+      id: true,
+      name: true,
+      isActive: true,
+      unit: { select: { symbol: true, precision: true } },
+    },
+  },
+} as const;
+
+export const WAREHOUSE_REF = {
+  select: { id: true, code: true, name: true, isActive: true },
+} as const;
 
 /** ¿El actor ve las claves de costo †? (design §9.7) */
 export const showCosts = (actor: AuthUser): boolean =>
@@ -235,6 +261,113 @@ export function toAdjustmentDetail(
     cancelledAt: iso(row.cancelledAt),
     updatedAt: row.updatedAt.toISOString(),
     items,
+  };
+}
+
+export interface TransferItemRow {
+  id: string;
+  lineNumber: number;
+  variantId: string;
+  quantity: Decimal;
+  sentUnitCost: Decimal | null;
+  receivedQuantity: Decimal | null;
+  shortageQuantity: Decimal | null;
+  variant: VariantRow;
+}
+
+export interface TransferSummaryRow {
+  id: string;
+  folio: string;
+  status: 'draft' | 'sent' | 'received' | 'cancelled';
+  createdAt: Date;
+  sentAt: Date | null;
+  receivedAt: Date | null;
+  sourceWarehouse: WarehouseRefRow;
+  destinationWarehouse: WarehouseRefRow;
+  createdBy: { id: string; username: string } | null;
+}
+
+export interface TransferRow extends TransferSummaryRow {
+  notes: string | null;
+  updatedAt: Date;
+  cancelledAt: Date | null;
+  sentBy: { id: string; username: string } | null;
+  receivedBy: { id: string; username: string } | null;
+  cancelledBy: { id: string; username: string } | null;
+  items: TransferItemRow[];
+}
+
+export function toTransferSummary(
+  row: TransferSummaryRow,
+  itemCount: number,
+): TransferSummary {
+  return {
+    id: row.id,
+    folio: row.folio,
+    source: toWarehouseRef(row.sourceWarehouse),
+    destination: toWarehouseRef(row.destinationWarehouse),
+    status: row.status,
+    itemCount,
+    createdBy: toActorRef(row.createdBy),
+    createdAt: row.createdAt.toISOString(),
+    sentAt: iso(row.sentAt),
+    receivedAt: iso(row.receivedAt),
+  };
+}
+
+/** Valor del faltante de una partida (2 decimales); `null` antes de recibir. */
+const itemShortageValue = (item: TransferItemRow): Decimal | null =>
+  item.shortageQuantity === null
+    ? null
+    : shortageValue(
+        item.shortageQuantity,
+        item.sentUnitCost ?? new Prisma.Decimal(0),
+      );
+
+export function toTransferDetail(
+  row: TransferRow,
+  options: { showCosts: boolean },
+): TransferDetail {
+  const sorted = [...row.items].sort((a, b) => a.lineNumber - b.lineNumber);
+  const items = sorted.map((item): TransferItemView => {
+    const parts = variantParts(item.variant);
+    const precision = parts.unit.precision;
+    const value = itemShortageValue(item);
+    return {
+      id: item.id,
+      line: item.lineNumber,
+      ...parts,
+      quantity: formatQuantity(item.quantity, precision),
+      receivedQuantity: quantityOrNull(item.receivedQuantity, precision),
+      shortageQuantity: quantityOrNull(item.shortageQuantity, precision),
+      ...(options.showCosts
+        ? {
+            sentUnitCost: formatCost(item.sentUnitCost),
+            shortageValue: value ? value.toFixed(2) : null,
+          }
+        : {}),
+    };
+  });
+  const total =
+    row.status === 'received'
+      ? sorted
+          .map(itemShortageValue)
+          .reduce<Decimal>(
+            (sum, value) => (value ? sum.plus(value) : sum),
+            new Prisma.Decimal(0),
+          )
+          .toFixed(2)
+      : null;
+  return {
+    ...toTransferSummary(row, row.items.length),
+    notes: row.notes,
+    sentBy: toActorRef(row.sentBy),
+    receivedBy: toActorRef(row.receivedBy),
+    cancelledBy: toActorRef(row.cancelledBy),
+    cancelledAt: iso(row.cancelledAt),
+    updatedAt: row.updatedAt.toISOString(),
+    items,
+    ...(options.showCosts ? { shortageValueTotal: total } : {}),
   };
 }
 
