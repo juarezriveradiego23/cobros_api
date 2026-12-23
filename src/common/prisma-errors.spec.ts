@@ -107,6 +107,31 @@ describe('mapConstraintError', () => {
     );
   });
 
+  it.each([
+    ['P2002', 'product_variants_org_sku_key', 409, 'sku_taken'],
+    ['P2002', 'barcodes_org_code_key', 409, 'barcode_taken'],
+    ['P2002', 'categories_org_parent_name_key', 409, 'category_name_taken'],
+    ['P2002', 'categories_org_root_name_key', 409, 'category_name_taken'],
+    ['P2002', 'brands_org_name_key', 409, 'brand_name_taken'],
+    ['P2002', 'units_org_code_key', 409, 'unit_code_taken'],
+    ['P2002', 'product_prices_one_current_key', 409, 'concurrent_update'],
+    ['P2002', 'barcodes_one_primary_key', 409, 'concurrent_update'],
+    ['P2002', 'product_images_one_primary_key', 409, 'concurrent_update'],
+    ['P2003', 'products_org_category_fkey', 400, 'invalid_category'],
+    ['P2003', 'products_org_brand_fkey', 400, 'invalid_brand'],
+    ['P2003', 'products_org_unit_fkey', 400, 'invalid_unit'],
+    ['P2003', 'categories_org_parent_fkey', 400, 'invalid_category_parent'],
+  ] as const)(
+    'catálogo: %s de %s → %i %s',
+    (code, index, status, errorCode) => {
+      expectHttp(
+        mapConstraintError(adapterError(code, { index })),
+        status,
+        errorCode,
+      );
+    },
+  );
+
   it('un error solo con meta.target no se mapea', () => {
     const withTarget = new Prisma.PrismaClientKnownRequestError('duplicado', {
       code: 'P2002',

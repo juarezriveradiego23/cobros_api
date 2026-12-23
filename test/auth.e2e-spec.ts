@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { ROLE_MATRIX } from '../src/modules/authz/permissions.js';
 import { createTestApp } from './support/app.js';
 import {
   REFRESH_COOKIE,
@@ -128,7 +129,7 @@ describe('Auth (e2e)', () => {
           branch: { id: org.branchId, code: 'matriz' },
           employee: { firstName: 'Prueba' },
           roles: [{ code: 'cashier', name: 'Cajero' }],
-          permissions: [],
+          permissions: [...ROLE_MATRIX.cashier].sort(),
         },
       });
       expect(typeof res.body.accessToken).toBe('string');
