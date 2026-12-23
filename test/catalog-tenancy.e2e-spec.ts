@@ -7,7 +7,13 @@ import type {
   ProductSummary,
 } from '../src/modules/catalog/catalog.types.js';
 import { createTestApp } from './support/app.js';
-import { bearer, createProduct, tokenFor, unitId } from './support/catalog.js';
+import {
+  bearer,
+  createProduct,
+  tinyJpeg,
+  tokenFor,
+  unitId,
+} from './support/catalog.js';
 import {
   createOrganization,
   createTestPrisma,
@@ -18,7 +24,7 @@ import {
 
 type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
 
-// AC 4 (sin imágenes), y AC 14/15 entre organizaciones: el administrador de
+// AC 4, y AC 14/15 entre organizaciones: el administrador de
 // B no ve ni toca nada de A; el mismo SKU y código se aceptan en B.
 describe('Catálogo: aislamiento entre organizaciones (e2e)', () => {
   let app: INestApplication<App>;
@@ -33,6 +39,7 @@ describe('Catálogo: aislamiento entre organizaciones (e2e)', () => {
   let categoryA: string;
   let brandA: string;
   let productA: ProductDetail;
+  let imageA: string;
   const sku = `TEN-${uniqueSuffix()}`;
   const code = `TEN-${uniqueSuffix()}`;
 
@@ -71,6 +78,16 @@ describe('Catálogo: aislamiento entre organizaciones (e2e)', () => {
       brandId: brandA,
       variants: [{ sku, price: '10.00', barcodes: [code] }],
     });
+    imageA = (
+      await request(server)
+        .post(`/api/v1/products/${productA.id}/images`)
+        .set(bearer(tokenA))
+        .attach('file', tinyJpeg(), {
+          filename: 'a.jpg',
+          contentType: 'image/jpeg',
+        })
+        .expect(201)
+    ).body.id;
   });
 
   afterAll(async () => {
@@ -81,7 +98,7 @@ describe('Catálogo: aislamiento entre organizaciones (e2e)', () => {
   const asB = (method: Method, path: string) =>
     request(server)[method](`/api/v1${path}`).set(bearer(tokenB));
 
-  it('404 product_not_found en detalle, edición, estado y alta de variante', async () => {
+  it('404 product_not_found en detalle (con sus imágenes), edición, estado y alta de variante', async () => {
     const id = productA.id;
     const cases: [Method, string, object][] = [
       ['get', `/products/${id}`, {}],
@@ -132,6 +149,70 @@ describe('Catálogo: aislamiento entre organizaciones (e2e)', () => {
       price: { price: '10.00' },
       barcodes: [{ code, isPrimary: true }],
     });
+  });
+
+  it('404 al subir, ver, ordenar, marcar y quitar imágenes de A', async () => {
+    const id = productA.id;
+    const upload = await asB('post', `/products/${id}/images`)
+      .attach('file', tinyJpeg(), {
+        filename: 'b.jpg',
+        contentType: 'image/jpeg',
+      })
+      .expect(404);
+    expect(upload.body.errorCode).toBe('product_not_found');
+    const cases: [Method, string, object, string][] = [
+      [
+        'get',
+        `/products/${id}/images/${imageA}/content`,
+        {},
+        'image_not_found',
+      ],
+      [
+        'put',
+        `/products/${id}/images/order`,
+        { imageIds: [imageA] },
+        'product_not_found',
+      ],
+      [
+        'post',
+        `/products/${id}/images/${imageA}/primary`,
+        {},
+        'product_not_found',
+      ],
+      ['delete', `/products/${id}/images/${imageA}`, {}, 'product_not_found'],
+    ];
+    for (const [method, path, body, errorCode] of cases) {
+      const res = await asB(method, path).send(body);
+      expect([path, res.status, res.body.errorCode]).toEqual([
+        path,
+        404,
+        errorCode,
+      ]);
+    }
+    // Con un producto propio y la imagen de A tampoco.
+    const productB = await createProduct(server, tokenB, { unitId: unitB });
+    const own = await asB(
+      'get',
+      `/products/${productB.id}/images/${imageA}/content`,
+    ).expect(404);
+    expect(own.body.errorCode).toBe('image_not_found');
+    const remove = await asB(
+      'delete',
+      `/products/${productB.id}/images/${imageA}`,
+    ).expect(404);
+    expect(remove.body.errorCode).toBe('image_not_found');
+    // La imagen de A sigue igual y A la ve.
+    const detail = await request(server)
+      .get(`/api/v1/products/${id}`)
+      .set(bearer(tokenA))
+      .expect(200);
+    expect(detail.body.images).toMatchObject([
+      { id: imageA, isPrimary: true, position: 0 },
+    ]);
+    await request(server)
+      .get(`/api/v1/products/${id}/images/${imageA}/content`)
+      .set(bearer(tokenA))
+      .expect(200);
   });
 
   it('404 en categoría, marca y unidad de A', async () => {

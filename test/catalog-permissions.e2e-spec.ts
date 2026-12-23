@@ -4,7 +4,13 @@ import type { App } from 'supertest/types.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import type { ProductDetail } from '../src/modules/catalog/catalog.types.js';
 import { createTestApp } from './support/app.js';
-import { bearer, createProduct, tokenFor, unitId } from './support/catalog.js';
+import {
+  bearer,
+  createProduct,
+  tinyJpeg,
+  tokenFor,
+  unitId,
+} from './support/catalog.js';
 import {
   createOrganization,
   createTestPrisma,
@@ -18,10 +24,7 @@ type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
 const ID = '0190d0c0-0000-7000-8000-000000000001';
 const OTHER_ID = '0190d0c0-0000-7000-8000-000000000002';
 
-/**
- * Todas las rutas del catálogo de design §6.2 salvo las de imágenes (las
- * agrega FEAT-003).
- */
+/** Todas las rutas del catálogo de design §6.2. */
 const CATALOG_ROUTES: [Method, string][] = [
   ['get', '/products'],
   ['get', '/products/by-barcode/7501055363063'],
@@ -40,6 +43,11 @@ const CATALOG_ROUTES: [Method, string][] = [
   ['post', `/variants/${ID}/barcodes/generate`],
   ['post', `/variants/${ID}/barcodes/${OTHER_ID}/primary`],
   ['delete', `/variants/${ID}/barcodes/${OTHER_ID}`],
+  ['post', `/products/${ID}/images`],
+  ['get', `/products/${ID}/images/${OTHER_ID}/content`],
+  ['put', `/products/${ID}/images/order`],
+  ['post', `/products/${ID}/images/${OTHER_ID}/primary`],
+  ['delete', `/products/${ID}/images/${OTHER_ID}`],
   ['get', '/categories'],
   ['post', '/categories'],
   ['patch', `/categories/${ID}`],
@@ -57,7 +65,7 @@ const CATALOG_ROUTES: [Method, string][] = [
   ['post', `/units/${ID}/reactivate`],
 ];
 
-// AC 1, 2, 3 y 6 (sin imágenes).
+// AC 1, 2, 3 y 6.
 describe('Catálogo: permisos (e2e)', () => {
   let app: INestApplication<App>;
   let server: App;
@@ -69,6 +77,7 @@ describe('Catálogo: permisos (e2e)', () => {
   let pza: string;
   let product: ProductDetail;
   let code: string;
+  let imageId: string;
 
   beforeAll(async () => {
     app = await createTestApp();
@@ -89,6 +98,16 @@ describe('Catálogo: permisos (e2e)', () => {
       unitId: pza,
       variants: [{ price: '10.00', barcodes: [code] }, {}],
     });
+    imageId = (
+      await request(server)
+        .post(`/api/v1/products/${product.id}/images`)
+        .set(bearer(adminToken))
+        .attach('file', tinyJpeg(), {
+          filename: 'foto.jpg',
+          contentType: 'image/jpeg',
+        })
+        .expect(201)
+    ).body.id;
   });
 
   afterAll(async () => {
@@ -111,13 +130,14 @@ describe('Catálogo: permisos (e2e)', () => {
   });
 
   describe('AC 2: Cajero', () => {
-    it('200 en listado, detalle, búsqueda por código, historial y taxonomía', async () => {
+    it('200 en listado, detalle, búsqueda por código, historial, imagen y taxonomía', async () => {
       const variantId = product.variants[0].id;
       for (const path of [
         '/products',
         `/products/${product.id}`,
         `/products/by-barcode/${code}`,
         `/variants/${variantId}/prices`,
+        `/products/${product.id}/images/${imageId}/content`,
         '/categories',
         '/brands',
         '/units',
@@ -144,6 +164,14 @@ describe('Catálogo: permisos (e2e)', () => {
         ['post', `/variants/${variantId}/barcodes/generate`, {}],
         ['post', `/variants/${variantId}/barcodes/${barcodeId}/primary`, {}],
         ['delete', `/variants/${variantId}/barcodes/${barcodeId}`, {}],
+        ['post', `/products/${product.id}/images`, {}],
+        [
+          'put',
+          `/products/${product.id}/images/order`,
+          { imageIds: [imageId] },
+        ],
+        ['post', `/products/${product.id}/images/${imageId}/primary`, {}],
+        ['delete', `/products/${product.id}/images/${imageId}`, {}],
         ['post', '/categories', { name: 'X' }],
         ['post', '/brands', { name: 'X' }],
         [
@@ -167,6 +195,21 @@ describe('Catálogo: permisos (e2e)', () => {
           'permission_denied',
         ]);
       }
+      // La subida multipart también se rechaza antes de leer el archivo.
+      const upload = await call(
+        'post',
+        `/products/${product.id}/images`,
+        cashierToken,
+      )
+        .attach('file', tinyJpeg(), {
+          filename: 'foto.jpg',
+          contentType: 'image/jpeg',
+        })
+        .expect(403);
+      expect(upload.body.errorCode).toBe('permission_denied');
+      expect(
+        await prisma.productImage.count({ where: { productId: product.id } }),
+      ).toBe(1);
     });
   });
 

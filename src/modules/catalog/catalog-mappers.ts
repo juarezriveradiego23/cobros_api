@@ -274,7 +274,7 @@ export function toVariant(row: VariantRow): Variant {
   };
 }
 
-function toImageView(
+export function toImageView(
   row: ProductDetailRow['images'][number],
 ): ProductImageView {
   return {

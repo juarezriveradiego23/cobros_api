@@ -1,17 +1,24 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
+  Res,
+  type StreamableFile,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
 import { UuidParamPipe } from '../../common/pipes/uuid-param.pipe.js';
 import { auditRequestContext } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
@@ -20,15 +27,22 @@ import { PERMISSIONS } from '../authz/permissions.js';
 import type {
   BarcodeLookup,
   ProductDetail,
+  ProductImageView,
   ProductPage,
   Variant,
 } from './catalog.types.js';
+import { ReorderImagesDto } from './dto/images.dto.js';
 import {
   CreateProductDto,
   CreateVariantDto,
   ListProductsQuery,
   UpdateProductDto,
 } from './dto/products.dto.js';
+import { ImageUploadErrorsInterceptor } from './image-upload-errors.interceptor.js';
+import {
+  ProductImagesService,
+  type UploadedImage,
+} from './product-images.service.js';
 import { ProductsService } from './products.service.js';
 import { VariantsService } from './variants.service.js';
 
@@ -43,6 +57,7 @@ export class ProductsController {
   constructor(
     private readonly products: ProductsService,
     private readonly variants: VariantsService,
+    private readonly images: ProductImagesService,
   ) {}
 
   @Get()
@@ -125,5 +140,73 @@ export class ProductsController {
     @Req() req: Request,
   ): Promise<Variant> {
     return this.variants.create(actor, id, dto, auditRequestContext(req));
+  }
+
+  /** Multipart con una sola parte `file`; JPEG, PNG o WebP por firma. */
+  @Post(':id/images')
+  @RequirePermissions(PERMISSIONS.PRODUCTS_UPDATE)
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @UseInterceptors(ImageUploadErrorsInterceptor, FileInterceptor('file'))
+  uploadImage(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', UuidParamPipe) id: string,
+    @UploadedFile() file: UploadedImage | undefined,
+    @Req() req: Request,
+  ): Promise<ProductImageView> {
+    return this.images.upload(actor, id, file, auditRequestContext(req));
+  }
+
+  /** Bytes de la imagen (proxy autenticado; el bucket es privado). */
+  @Get(':id/images/:imageId/content')
+  @RequirePermissions(PERMISSIONS.PRODUCTS_READ)
+  imageContent(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', UuidParamPipe) id: string,
+    @Param('imageId', UuidParamPipe) imageId: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile | undefined> {
+    return this.images.content(actor, id, imageId, req, res);
+  }
+
+  @Put(':id/images/order')
+  @RequirePermissions(PERMISSIONS.PRODUCTS_UPDATE)
+  reorderImages(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', UuidParamPipe) id: string,
+    @Body() dto: ReorderImagesDto,
+    @Req() req: Request,
+  ): Promise<ProductImageView[]> {
+    return this.images.reorder(actor, id, dto, auditRequestContext(req));
+  }
+
+  @Post(':id/images/:imageId/primary')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSIONS.PRODUCTS_UPDATE)
+  setPrimaryImage(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', UuidParamPipe) id: string,
+    @Param('imageId', UuidParamPipe) imageId: string,
+    @Req() req: Request,
+  ): Promise<ProductImageView[]> {
+    return this.images.setPrimary(actor, id, imageId, auditRequestContext(req));
+  }
+
+  @Delete(':id/images/:imageId')
+  @RequirePermissions(PERMISSIONS.PRODUCTS_UPDATE)
+  removeImage(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', UuidParamPipe) id: string,
+    @Param('imageId', UuidParamPipe) imageId: string,
+    @Req() req: Request,
+  ): Promise<ProductImageView[]> {
+    return this.images.remove(actor, id, imageId, auditRequestContext(req));
   }
 }
