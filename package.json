@@ -28,7 +28,8 @@
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f",
     "api:docker": "docker compose --profile api up -d --build",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "db:seed:qa": "jiti prisma/seed-qa.ts"
   },
   "dependencies": {
     "@nestjs/authentication": "^1.0.0",
