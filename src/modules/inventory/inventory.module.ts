@@ -7,6 +7,8 @@ import { InventoryLedgerService } from './inventory-ledger.service.js';
 import { InventoryOperationsService } from './inventory-operations.service.js';
 import { InventoryReconciliation } from './inventory-reconciliation.js';
 import { InventoryTx } from './inventory-tx.js';
+import { InventoryController } from './inventory.controller.js';
+import { StockService } from './stock.service.js';
 import { TransfersController } from './transfers.controller.js';
 import { TransfersService } from './transfers.service.js';
 import { WarehousesController } from './warehouses.controller.js';
@@ -22,6 +24,7 @@ import { WarehousesService } from './warehouses.service.js';
   imports: [AuditModule, CatalogModule],
   controllers: [
     WarehousesController,
+    InventoryController,
     AdjustmentsController,
     TransfersController,
   ],
@@ -31,6 +34,7 @@ import { WarehousesService } from './warehouses.service.js';
     InventoryReconciliation,
     InventoryOperationsService,
     WarehousesService,
+    StockService,
     AdjustmentsService,
     TransfersService,
   ],

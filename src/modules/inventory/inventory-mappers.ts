@@ -1,7 +1,7 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { PERMISSIONS } from '../authz/permissions.js';
-import { shortageValue } from './domain/costing.js';
+import { shortageValue, stockValue } from './domain/costing.js';
 import { formatQuantity } from './domain/quantity.js';
 import type {
   ActorRef,
@@ -9,10 +9,15 @@ import type {
   AdjustmentItemView,
   AdjustmentSummary,
   BalanceView,
+  DocumentRef,
+  KardexEntry,
   MovementType,
   MovementView,
   OperationResult,
+  StockEntry,
+  StockRow,
   StockUnit,
+  VariantOption,
   TransferDetail,
   TransferItemView,
   TransferSummary,
@@ -116,7 +121,7 @@ const unitOf = (variant: VariantRow): StockUnit => ({
   precision: variant.product.unit.precision,
 });
 
-const variantParts = (variant: VariantRow) => ({
+export const variantParts = (variant: VariantRow) => ({
   variant: {
     id: variant.id,
     name: variant.name,
@@ -139,6 +144,93 @@ const quantityOrNull = (value: Decimal | null, precision: number) =>
   value === null ? null : formatQuantity(value, precision);
 
 const iso = (value: Date | null) => (value ? value.toISOString() : null);
+
+/** Saldo de una fila de `inventories` (las consultas pasan `null` si no hay fila). */
+export interface StockBalanceRow {
+  onHand: Decimal;
+  reservedQuantity: Decimal;
+  averageCost: Decimal | null;
+  minimumQuantity: Decimal | null;
+  updatedAt: Date;
+}
+
+/**
+ * Existencia en un almacén (design §5.8, §9.4). Sin fila: todo en cero,
+ * `minimum: null` y `updatedAt: null`. Bajo mínimo = mínimo no nulo y
+ * disponible (existencia − reservado) estrictamente menor.
+ */
+export function toStockEntry(
+  warehouse: WarehouseRefRow,
+  balance: StockBalanceRow | null,
+  precision: number,
+  showCosts: boolean,
+): StockEntry {
+  const zero = new Prisma.Decimal(0);
+  const onHand = balance?.onHand ?? zero;
+  const reserved = balance?.reservedQuantity ?? zero;
+  const available = onHand.minus(reserved);
+  const minimum = balance?.minimumQuantity ?? null;
+  const averageCost = balance?.averageCost ?? null;
+  return {
+    warehouse: toWarehouseRef(warehouse),
+    onHand: formatQuantity(onHand, precision),
+    reserved: formatQuantity(reserved, precision),
+    available: formatQuantity(available, precision),
+    minimum: quantityOrNull(minimum, precision),
+    belowMinimum: minimum !== null && available.lessThan(minimum),
+    updatedAt: iso(balance?.updatedAt ?? null),
+    ...(showCosts
+      ? {
+          averageCost: formatCost(averageCost),
+          stockValue: stockValue(onHand, averageCost).toFixed(2),
+        }
+      : {}),
+  };
+}
+
+/** Fila del listado de existencias (`stock-queries.ts`). */
+export interface StockListRow extends StockBalanceRow {
+  inventoryId: string;
+  warehouse: WarehouseRefRow;
+  variant: VariantRow;
+}
+
+export function toStockRow(row: StockListRow, showCosts: boolean): StockRow {
+  const parts = variantParts(row.variant);
+  return {
+    inventoryId: row.inventoryId,
+    ...parts,
+    ...toStockEntry(row.warehouse, row, parts.unit.precision, showCosts),
+  };
+}
+
+/** Fila del buscador de variantes por almacén (sin fila de saldo: ceros). */
+export interface VariantOptionRow {
+  variant: VariantRow;
+  primaryBarcode: string | null;
+  onHand: Decimal;
+  reservedQuantity: Decimal;
+  averageCost: Decimal | null;
+}
+
+export function toVariantOption(
+  row: VariantOptionRow,
+  showCosts: boolean,
+): VariantOption {
+  const parts = variantParts(row.variant);
+  const precision = parts.unit.precision;
+  return {
+    ...parts,
+    primaryBarcode: row.primaryBarcode,
+    onHand: formatQuantity(row.onHand, precision),
+    reserved: formatQuantity(row.reservedQuantity, precision),
+    available: formatQuantity(
+      row.onHand.minus(row.reservedQuantity),
+      precision,
+    ),
+    ...(showCosts ? { averageCost: formatCost(row.averageCost) } : {}),
+  };
+}
 
 /** Movimiento tal como sale de `inventory_movements`. */
 export interface MovementRow {
@@ -390,6 +482,43 @@ export function toMovementView(
       ? {
           unitCost: formatCost(movement.unitCost),
           averageCostAfter: formatCost(movement.averageCostAfter),
+        }
+      : {}),
+  };
+}
+
+/** Movimiento del kardex con su documento y su autor. */
+export interface KardexRow extends MovementRow {
+  createdAt: Date;
+  adjustment: { id: string; folio: string } | null;
+  transfer: { id: string; folio: string } | null;
+  createdBy: { id: string; username: string } | null;
+}
+
+export function toKardexEntry(
+  row: KardexRow,
+  precision: number,
+  showCosts: boolean,
+): KardexEntry {
+  const document: DocumentRef | null = row.adjustment
+    ? { type: 'adjustment', id: row.adjustment.id, folio: row.adjustment.folio }
+    : row.transfer
+      ? { type: 'transfer', id: row.transfer.id, folio: row.transfer.folio }
+      : null;
+  return {
+    id: row.id,
+    sequence: row.sequence,
+    createdAt: row.createdAt.toISOString(),
+    type: row.type,
+    direction: row.quantity.isNegative() ? 'outbound' : 'inbound',
+    quantity: formatQuantity(row.quantity, precision),
+    onHandAfter: formatQuantity(row.onHandAfter, precision),
+    document,
+    actor: toActorRef(row.createdBy),
+    ...(showCosts
+      ? {
+          unitCost: formatCost(row.unitCost),
+          averageCostAfter: formatCost(row.averageCostAfter),
         }
       : {}),
   };

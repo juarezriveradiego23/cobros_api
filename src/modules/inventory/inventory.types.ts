@@ -44,6 +44,62 @@ export interface ActorRef {
   username: string;
 }
 
+export interface StockEntry {
+  warehouse: WarehouseRef;
+  onHand: Quantity;
+  reserved: Quantity;
+  available: Quantity;
+  minimum: Quantity | null;
+  belowMinimum: boolean;
+  /** `null` si no hay fila de saldo. */
+  updatedAt: string | null;
+  averageCost?: Cost | null; // †
+  /** † `"0.00"` sin promedio. */
+  stockValue?: Amount;
+}
+export interface StockRow extends StockEntry {
+  inventoryId: string;
+  variant: VariantRef;
+  product: ProductRef;
+  unit: StockUnit;
+}
+export interface StockPage {
+  items: StockRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** Una entrada por almacén activo (cero si no hay fila), por `code`. */
+export interface VariantStock {
+  variant: VariantRef;
+  product: ProductRef;
+  unit: StockUnit;
+  warehouses: StockEntry[];
+}
+export interface ProductStock {
+  product: ProductRef;
+  unit: StockUnit;
+  variants: { variant: VariantRef; warehouses: StockEntry[] }[];
+}
+
+export interface VariantOption {
+  variant: VariantRef;
+  product: ProductRef;
+  unit: StockUnit;
+  primaryBarcode: string | null;
+  onHand: Quantity;
+  reserved: Quantity;
+  available: Quantity;
+  averageCost?: Cost | null; // †
+}
+export interface VariantOptionPage {
+  items: VariantOption[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export type MovementType =
   | 'initial_stock'
   | 'adjustment_in'
@@ -54,6 +110,36 @@ export type MovementType =
   | 'sale_return'
   | 'purchase_receipt'
   | 'supplier_return';
+
+export interface DocumentRef {
+  type: 'adjustment' | 'transfer';
+  id: string;
+  folio: string;
+}
+export interface KardexEntry {
+  id: string;
+  sequence: number;
+  createdAt: string;
+  type: MovementType;
+  direction: 'inbound' | 'outbound';
+  /** Con signo: `"-2"`. */
+  quantity: Quantity;
+  onHandAfter: Quantity;
+  document: DocumentRef | null;
+  actor: ActorRef | null;
+  unitCost?: Cost | null; // †
+  averageCostAfter?: Cost | null; // †
+}
+export interface KardexPage {
+  variant: VariantRef;
+  product: ProductRef;
+  unit: StockUnit;
+  balance: StockEntry;
+  items: KardexEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
 
 export interface AdjustmentItemView {
   id: string;

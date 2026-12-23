@@ -1,7 +1,10 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import {
   toAdjustmentDetail,
+  toKardexEntry,
   toOperationResult,
+  toStockEntry,
+  toStockRow,
   toTransferDetail,
   type AdjustmentItemRow,
   type AdjustmentRow,
@@ -344,5 +347,98 @@ describe('inventory-mappers', () => {
       ['v2', '3'],
       ['v1', '8'],
     ]);
+  });
+
+  describe('existencias y kardex', () => {
+    const warehouse = {
+      id: 'w1',
+      code: 'principal',
+      name: 'Principal',
+      isActive: true,
+    };
+    const balance = {
+      onHand: d('24'),
+      reservedQuantity: d('0'),
+      averageCost: d('11.5'),
+      minimumQuantity: d('30'),
+      updatedAt: NOW,
+    };
+
+    it('sin fila: ceros, minimum null y updatedAt null; stockValue "0.00" sin promedio', () => {
+      expect(toStockEntry(warehouse, null, 3, true)).toEqual({
+        warehouse,
+        onHand: '0.000',
+        reserved: '0.000',
+        available: '0.000',
+        minimum: null,
+        belowMinimum: false,
+        updatedAt: null,
+        averageCost: null,
+        stockValue: '0.00',
+      });
+    });
+
+    it('bajo mínimo estricto con el disponible; costos solo con el permiso', () => {
+      const entry = toStockEntry(warehouse, balance, 0, true);
+      expect(entry).toMatchObject({
+        onHand: '24',
+        available: '24',
+        minimum: '30',
+        belowMinimum: true,
+        averageCost: '11.5000',
+        stockValue: '276.00',
+      });
+      const hidden = toStockEntry(
+        warehouse,
+        { ...balance, minimumQuantity: d('24') },
+        0,
+        false,
+      );
+      expect(hidden.belowMinimum).toBe(false);
+      expect(Object.keys(hidden)).not.toContain('stockValue');
+      noCostKeys(hidden);
+    });
+
+    it('el minimum de una existencia con precisión 0 sale "1.5" (§9.4)', () => {
+      const row = toStockRow(
+        {
+          ...balance,
+          minimumQuantity: d('1.5'),
+          inventoryId: 'inv1',
+          warehouse,
+          variant: variant(0),
+        },
+        false,
+      );
+      expect(row).toMatchObject({
+        inventoryId: 'inv1',
+        minimum: '1.5',
+        onHand: '24',
+        unit: { symbol: 'pza', precision: 0 },
+      });
+    });
+
+    it('kardex: dirección por el signo, documento y costos ocultos', () => {
+      const base = {
+        ...movement({ quantity: d('-2'), onHandAfter: d('1.75') }),
+        createdAt: NOW,
+        adjustment: null,
+        transfer: { id: 't1', folio: 'TR-000001' },
+        createdBy: { id: 'u1', username: 'admin' },
+      };
+      const entry = toKardexEntry(base, 3, false);
+      expect(entry).toMatchObject({
+        direction: 'outbound',
+        quantity: '-2.000',
+        onHandAfter: '1.750',
+        document: { type: 'transfer', id: 't1', folio: 'TR-000001' },
+        actor: { id: 'u1', username: 'admin' },
+      });
+      noCostKeys(entry);
+      expect(toKardexEntry(base, 3, true)).toMatchObject({
+        unitCost: '92.0000',
+        averageCostAfter: '84.0000',
+      });
+    });
   });
 });
