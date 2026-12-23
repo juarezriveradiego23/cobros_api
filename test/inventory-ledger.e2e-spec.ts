@@ -1,0 +1,465 @@
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  type INestApplication,
+} from '@nestjs/common';
+import type { App } from 'supertest/types.js';
+import { Prisma, type PrismaClient } from '../src/generated/prisma/client.js';
+import {
+  InventoryLedgerService,
+  stockKey,
+  type LedgerLine,
+} from '../src/modules/inventory/inventory-ledger.service.js';
+import { createTestApp } from './support/app.js';
+import { createProduct, tokenFor, unitId } from './support/catalog.js';
+import {
+  createOrganization,
+  createTestPrisma,
+  createUser,
+  type TestOrganization,
+} from './support/fixtures.js';
+import { expectReconciled, onHand } from './support/inventory.js';
+
+const d = (value: string) => new Prisma.Decimal(value);
+
+/** Entrada de compra (tipo reservado, sin documento): la usan ventas y compras (AC 11). */
+const receipt = (
+  variantId: string,
+  warehouseId: string,
+  quantity: string,
+  unitCost?: string,
+  line?: number,
+): LedgerLine => ({
+  direction: 'inbound',
+  type: 'purchase_receipt',
+  variantId,
+  warehouseId,
+  quantity: d(quantity),
+  ...(unitCost === undefined ? {} : { unitCost: d(unitCost) }),
+  ...(line === undefined ? {} : { line }),
+});
+
+const sale = (
+  variantId: string,
+  warehouseId: string,
+  quantity: string,
+  line?: number,
+): LedgerLine => ({
+  direction: 'outbound',
+  type: 'sale',
+  variantId,
+  warehouseId,
+  quantity: d(quantity),
+  ...(line === undefined ? {} : { line }),
+});
+
+// InventoryLedgerService dentro de transacciones ajenas (design §6, §13.2):
+// atomicidad, recálculo del promedio, reservas, bloqueos repetidos, ids en
+// mayúsculas (NIT N2) y el trigger del libro inmutable.
+describe('Inventario: InventoryLedgerService (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaClient;
+  let ledger: InventoryLedgerService;
+  let org: TestOrganization;
+  let otherOrg: TestOrganization;
+  let warehouseId: string;
+  let token: string;
+  let unitPza: string;
+  let unitKg: string;
+
+  /** Variante nueva (un producto con una variante) en la organización principal. */
+  async function newVariant(
+    unit = unitPza,
+  ): Promise<{ id: string; sku: string }> {
+    const product = await createProduct(app.getHttpServer(), token, {
+      unitId: unit,
+    });
+    const [variant] = product.variants;
+    return { id: variant.id, sku: variant.sku };
+  }
+
+  const record = (
+    lines: LedgerLine[],
+    extra: { actorId?: string | null } = {},
+  ) =>
+    prisma.$transaction((tx) =>
+      ledger.record(tx, {
+        organizationId: org.id,
+        actorId: extra.actorId ?? null,
+        source: {},
+        lines,
+      }),
+    );
+
+  const movementCount = (variantId: string) =>
+    prisma.inventoryMovement.count({
+      where: { organizationId: org.id, variantId },
+    });
+
+  async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+    try {
+      await promise;
+    } catch (e) {
+      return e;
+    }
+    throw new Error('se esperaba un error');
+  }
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    prisma = createTestPrisma();
+    ledger = app.get(InventoryLedgerService);
+    org = await createOrganization(prisma);
+    otherOrg = await createOrganization(prisma);
+    const admin = await createUser(prisma, {
+      organization: org,
+      roles: ['admin'],
+    });
+    token = await tokenFor(app.getHttpServer(), org, admin);
+    unitPza = await unitId(prisma, org.id, 'pza');
+    unitKg = await unitId(prisma, org.id, 'kg');
+    warehouseId = (
+      await prisma.warehouse.findUniqueOrThrow({
+        where: {
+          organizationId_code: { organizationId: org.id, code: 'principal' },
+        },
+        select: { id: true },
+      })
+    ).id;
+  });
+
+  afterAll(async () => {
+    await expectReconciled(prisma, org.id);
+    await expectReconciled(prisma, otherOrg.id);
+    await app.close();
+    await prisma.$disconnect();
+  });
+
+  it('record y luego throw: sin movimientos ni cambio de saldo (AC 10)', async () => {
+    const variant = await newVariant();
+    await record([receipt(variant.id, warehouseId, '5', '10.0000')]);
+    const before = await movementCount(variant.id);
+
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await ledger.record(tx, {
+          organizationId: org.id,
+          actorId: null,
+          source: {},
+          lines: [sale(variant.id, warehouseId, '2')],
+        });
+        throw new Error('falla del llamador');
+      }),
+    ).rejects.toThrow('falla del llamador');
+
+    expect(await movementCount(variant.id)).toBe(before);
+    expect(await onHand(prisma, org.id, variant.id, warehouseId)).toBe('5.000');
+  });
+
+  it('confirmada: quedan el movimiento y el saldo (AC 10)', async () => {
+    const variant = await newVariant();
+    const actor = await createUser(prisma, {
+      organization: org,
+      roles: ['admin'],
+    });
+    const { movements, balances } = await record(
+      [receipt(variant.id, warehouseId, '5', '12.0000', 1)],
+      { actorId: actor.id },
+    );
+    expect(movements).toHaveLength(1);
+    expect(movements[0]).toMatchObject({
+      variantId: variant.id,
+      warehouseId,
+      sequence: 1,
+      type: 'purchase_receipt',
+      line: 1,
+    });
+    expect(movements[0].quantity.toFixed(3)).toBe('5.000');
+    expect(balances).toHaveLength(1);
+    expect(balances[0].onHand.toFixed(3)).toBe('5.000');
+    expect(balances[0].averageCost?.toFixed(4)).toBe('12.0000');
+    expect(balances[0].lastMovementSeq).toBe(1);
+
+    const stored = await prisma.inventoryMovement.findFirstOrThrow({
+      where: { organizationId: org.id, variantId: variant.id },
+    });
+    expect(stored.createdById).toBe(actor.id);
+    expect(stored.onHandAfter.toFixed(3)).toBe('5.000');
+    expect(await onHand(prisma, org.id, variant.id, warehouseId)).toBe('5.000');
+  });
+
+  it('lock y luego record sobre las mismas claves: no espera ni cambia updated_at antes del UPDATE', async () => {
+    const variant = await newVariant();
+    await record([receipt(variant.id, warehouseId, '3', '10.0000')]);
+    const stored = await prisma.inventory.findUniqueOrThrow({
+      where: {
+        organizationId_variantId_warehouseId: {
+          organizationId: org.id,
+          variantId: variant.id,
+          warehouseId,
+        },
+      },
+    });
+
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const key = stockKey(warehouseId, variant.id);
+        const first = await ledger.lock(tx, org.id, [
+          { variantId: variant.id, warehouseId },
+        ]);
+        const second = await ledger.lock(tx, org.id, [
+          { variantId: variant.id, warehouseId },
+        ]);
+        const recorded = await ledger.record(tx, {
+          organizationId: org.id,
+          actorId: null,
+          source: {},
+          lines: [sale(variant.id, warehouseId, '1')],
+        });
+        return {
+          first: first.get(key)!.updatedAt,
+          second: second.get(key)!.updatedAt,
+          after: recorded.balances[0].updatedAt,
+        };
+      },
+      { timeout: 5_000 },
+    );
+    expect(result.first.getTime()).toBe(stored.updatedAt.getTime());
+    expect(result.second.getTime()).toBe(stored.updatedAt.getTime());
+    expect(result.after.getTime()).toBeGreaterThanOrEqual(
+      stored.updatedAt.getTime(),
+    );
+    expect(await onHand(prisma, org.id, variant.id, warehouseId)).toBe('2.000');
+  });
+
+  it('record con lines: [] lanza Error (bug del llamador)', async () => {
+    const error = await rejectionOf(record([]));
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(HttpException);
+  });
+
+  it('purchase_receipt sin documento suma y recalcula el promedio (AC 11)', async () => {
+    const variant = await newVariant();
+    await record([receipt(variant.id, warehouseId, '3', '10.0000')]);
+    const { movements, balances } = await record([
+      receipt(variant.id, warehouseId, '4', '11.0000'),
+    ]);
+    expect(movements[0].sequence).toBe(2);
+    expect(movements[0].unitCost?.toFixed(4)).toBe('11.0000');
+    expect(movements[0].averageCostAfter?.toFixed(4)).toBe('10.5714');
+    expect(balances[0].onHand.toFixed(3)).toBe('7.000');
+    expect(balances[0].averageCost?.toFixed(4)).toBe('10.5714');
+    const stored = await prisma.inventoryMovement.findFirstOrThrow({
+      where: { id: movements[0].id },
+    });
+    expect(stored.adjustmentId).toBeNull();
+    expect(stored.transferId).toBeNull();
+  });
+
+  it('varias líneas con la misma clave se aplican en orden, cada una con su sequence', async () => {
+    const variant = await newVariant(unitKg);
+    const { movements, balances } = await record([
+      receipt(variant.id, warehouseId, '2.500', '80.0000', 1),
+      receipt(variant.id, warehouseId, '1.25', '92.0000', 2),
+      sale(variant.id, warehouseId, '0.750', 3),
+    ]);
+    expect(movements.map((m) => [m.line, m.sequence])).toEqual([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ]);
+    expect(movements[1].averageCostAfter?.toFixed(4)).toBe('84.0000');
+    expect(movements[2].quantity.toFixed(3)).toBe('-0.750');
+    expect(movements[2].unitCost?.toFixed(4)).toBe('84.0000');
+    expect(balances).toHaveLength(1);
+    expect(balances[0].onHand.toFixed(3)).toBe('3.000');
+  });
+
+  it('errores con partida: precisión, sin costo, existencia insuficiente, variante y almacén', async () => {
+    const pza = await newVariant();
+    const empty = await newVariant();
+    await record([receipt(pza.id, warehouseId, '2', '10.0000')]);
+
+    const precision = (await rejectionOf(
+      record([receipt(pza.id, warehouseId, '1.5', '1.0000', 4)]),
+    )) as HttpException;
+    expect(precision).toBeInstanceOf(BadRequestException);
+    expect(precision.getResponse()).toEqual({
+      statusCode: 400,
+      error: 'Bad Request',
+      message: `Partida 4 (${pza.sku}): la unidad pza admite hasta 0 decimales`,
+      errorCode: 'invalid_quantity_precision',
+      line: 4,
+      sku: pza.sku,
+    });
+
+    const noCost = (await rejectionOf(
+      record([receipt(empty.id, warehouseId, '1', undefined, 2)]),
+    )) as HttpException;
+    expect(noCost.getResponse()).toMatchObject({
+      statusCode: 409,
+      errorCode: 'unit_cost_required',
+      line: 2,
+      sku: empty.sku,
+    });
+
+    const insufficient = (await rejectionOf(
+      record([sale(pza.id, warehouseId, '3', 1)]),
+    )) as HttpException;
+    expect(insufficient).toBeInstanceOf(ConflictException);
+    expect(insufficient.getResponse()).toEqual({
+      statusCode: 409,
+      error: 'Conflict',
+      message: `Partida 1 (${pza.sku}): no hay existencia suficiente; disponible 2`,
+      errorCode: 'insufficient_stock',
+      line: 1,
+      sku: pza.sku,
+      available: '2',
+    });
+
+    const otherAdmin = await createUser(prisma, {
+      organization: otherOrg,
+      roles: ['admin'],
+    });
+    const foreignProduct = await createProduct(
+      app.getHttpServer(),
+      await tokenFor(app.getHttpServer(), otherOrg, otherAdmin),
+      { unitId: await unitId(prisma, otherOrg.id, 'pza') },
+    );
+    const invalid = (await rejectionOf(
+      record([
+        receipt(pza.id, warehouseId, '1', '1.0000', 1),
+        receipt(foreignProduct.variants[0].id, warehouseId, '1', '1.0000', 2),
+      ]),
+    )) as HttpException;
+    expect(invalid.getResponse()).toEqual({
+      statusCode: 400,
+      error: 'Bad Request',
+      message: 'La partida 2: la variante no existe',
+      errorCode: 'invalid_variant',
+      line: 2,
+    });
+
+    const foreignWarehouse = await prisma.warehouse.findFirstOrThrow({
+      where: { organizationId: otherOrg.id },
+      select: { id: true },
+    });
+    const invalidWarehouse = (await rejectionOf(
+      record([receipt(pza.id, foreignWarehouse.id, '1', '1.0000', 1)]),
+    )) as HttpException;
+    expect(invalidWarehouse.getStatus()).toBe(400);
+    expect(invalidWarehouse.errorCode).toBe('invalid_warehouse');
+
+    // Nada de lo anterior dejó movimientos.
+    expect(await movementCount(pza.id)).toBe(1);
+    expect(await movementCount(empty.id)).toBe(0);
+  });
+
+  it('reserve más que el disponible 409; disponible = existencia − reservado; release no baja de 0 (AC 17)', async () => {
+    const variant = await newVariant();
+    await record([receipt(variant.id, warehouseId, '10', '5.0000')]);
+    const input = {
+      organizationId: org.id,
+      variantId: variant.id,
+      warehouseId,
+    };
+
+    const reserved = await prisma.$transaction((tx) =>
+      ledger.reserve(tx, { ...input, quantity: d('7') }),
+    );
+    expect(reserved.reservedQuantity.toFixed(3)).toBe('7.000');
+    expect(reserved.onHand.toFixed(3)).toBe('10.000');
+
+    const tooMuch = (await rejectionOf(
+      prisma.$transaction((tx) =>
+        ledger.reserve(tx, { ...input, quantity: d('4') }),
+      ),
+    )) as HttpException;
+    expect(tooMuch).toBeInstanceOf(ConflictException);
+    expect(tooMuch.getResponse()).toMatchObject({
+      errorCode: 'insufficient_stock',
+      sku: variant.sku,
+      available: '3',
+    });
+
+    // Una salida con limit 'available' respeta lo reservado.
+    const limited = (await rejectionOf(
+      prisma.$transaction((tx) =>
+        ledger.record(tx, {
+          organizationId: org.id,
+          actorId: null,
+          source: {},
+          lines: [sale(variant.id, warehouseId, '4', 1)],
+          limit: 'available',
+        }),
+      ),
+    )) as HttpException;
+    expect(limited.getResponse()).toMatchObject({
+      errorCode: 'insufficient_stock',
+      available: '3',
+    });
+
+    const released = await prisma.$transaction((tx) =>
+      ledger.release(tx, { ...input, quantity: d('9') }),
+    );
+    expect(released.reservedQuantity.toFixed(3)).toBe('0.000');
+    expect(await movementCount(variant.id)).toBe(1);
+  });
+
+  it('NIT N2: ids en mayúsculas → claves y movimientos en minúsculas', async () => {
+    const variant = await newVariant();
+    const upperVariant = variant.id.toUpperCase();
+    const upperWarehouse = warehouseId.toUpperCase();
+
+    const keys = await prisma.$transaction((tx) =>
+      ledger.lock(tx, org.id, [
+        { variantId: upperVariant, warehouseId: upperWarehouse, line: 2 },
+        { variantId: variant.id, warehouseId, line: 1 },
+      ]),
+    );
+    expect([...keys.keys()]).toEqual([stockKey(warehouseId, variant.id)]);
+    const locked = keys.get(stockKey(warehouseId, variant.id))!;
+    expect(locked.variantId).toBe(variant.id);
+    expect(locked.warehouseId).toBe(warehouseId);
+
+    const { movements, balances } = await record([
+      receipt(upperVariant, upperWarehouse, '2', '3.0000', 1),
+      receipt(variant.id, warehouseId, '1', '3.0000', 2),
+    ]);
+    expect(
+      movements.map((m) => [m.variantId, m.warehouseId, m.sequence]),
+    ).toEqual([
+      [variant.id, warehouseId, 1],
+      [variant.id, warehouseId, 2],
+    ]);
+    expect(balances).toHaveLength(1);
+    expect(balances[0].variantId).toBe(variant.id);
+    expect(balances[0].onHand.toFixed(3)).toBe('3.000');
+    expect(
+      await prisma.inventory.count({
+        where: { organizationId: org.id, variantId: variant.id },
+      }),
+    ).toBe(1);
+  });
+
+  it('UPDATE y DELETE directos sobre inventory_movements fallan con el mensaje del trigger (AC 9)', async () => {
+    const variant = await newVariant();
+    const { movements } = await record([
+      receipt(variant.id, warehouseId, '1', '1.0000'),
+    ]);
+    const id = movements[0].id;
+
+    await expect(
+      prisma.$executeRaw`UPDATE inventory_movements SET quantity = 2 WHERE id = ${id}::uuid`,
+    ).rejects.toThrow(
+      /inventory_movements es de solo inserción \(UPDATE rechazado\)/,
+    );
+    await expect(
+      prisma.$executeRaw`DELETE FROM inventory_movements WHERE id = ${id}::uuid`,
+    ).rejects.toThrow(
+      /inventory_movements es de solo inserción \(DELETE rechazado\)/,
+    );
+    expect(await movementCount(variant.id)).toBe(1);
+  });
+});

@@ -1,6 +1,11 @@
 import { HttpException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
-import { constraintName, mapConstraintError } from './prisma-errors.js';
+import {
+  CONCURRENT_UPDATE_MESSAGE,
+  STOCK_CONCURRENT_UPDATE_MESSAGE,
+  constraintName,
+  mapConstraintError,
+} from './prisma-errors.js';
 
 /** Error con la forma real que da Prisma 7.10.1 con @prisma/adapter-pg. */
 function adapterError(
@@ -131,6 +136,114 @@ describe('mapConstraintError', () => {
       );
     },
   );
+
+  it.each([
+    [
+      'P2002',
+      'warehouses_organization_id_code_key',
+      409,
+      'warehouse_code_taken',
+    ],
+    ['P2002', 'warehouses_branch_id_key', 409, 'concurrent_update'],
+    [
+      'P2003',
+      'warehouses_organization_id_branch_id_fkey',
+      400,
+      'invalid_branch',
+    ],
+    ['P2002', 'inventory_operations_pkey', 409, 'idempotency_key_reused'],
+    [
+      'P2002',
+      'inventory_operations_adjustment_kind_key',
+      409,
+      'concurrent_update',
+    ],
+    [
+      'P2002',
+      'inventory_operations_transfer_kind_key',
+      409,
+      'concurrent_update',
+    ],
+    [
+      'P2002',
+      'inventories_org_variant_warehouse_key',
+      409,
+      'concurrent_update',
+    ],
+    ['P2002', 'inventory_movements_kardex_key', 409, 'concurrent_update'],
+    [
+      'P2002',
+      'inventory_movements_adjustment_variant_key',
+      409,
+      'concurrent_update',
+    ],
+    [
+      'P2002',
+      'inventory_movements_transfer_variant_type_key',
+      409,
+      'concurrent_update',
+    ],
+    ['P2002', 'stock_adjustments_org_folio_key', 409, 'concurrent_update'],
+    ['P2002', 'stock_transfers_org_folio_key', 409, 'concurrent_update'],
+    [
+      'P2002',
+      'stock_adjustment_items_adjustment_variant_key',
+      400,
+      'validation_failed',
+    ],
+    [
+      'P2002',
+      'stock_transfer_items_transfer_variant_key',
+      400,
+      'validation_failed',
+    ],
+    ['P2003', 'inventories_org_warehouse_fkey', 400, 'invalid_warehouse'],
+    ['P2003', 'stock_adjustments_org_warehouse_fkey', 400, 'invalid_warehouse'],
+    ['P2003', 'stock_transfers_org_source_fkey', 400, 'invalid_warehouse'],
+    ['P2003', 'stock_transfers_org_destination_fkey', 400, 'invalid_warehouse'],
+    ['P2003', 'inventories_org_variant_fkey', 400, 'invalid_variant'],
+    [
+      'P2003',
+      'stock_adjustment_items_org_variant_fkey',
+      400,
+      'invalid_variant',
+    ],
+    ['P2003', 'stock_transfer_items_org_variant_fkey', 400, 'invalid_variant'],
+  ] as const)(
+    'inventario: %s de %s → %i %s',
+    (code, index, status, errorCode) => {
+      expectHttp(
+        mapConstraintError(adapterError(code, { index })),
+        status,
+        errorCode,
+      );
+    },
+  );
+
+  it('concurrent_update de existencias usa STOCK_CONCURRENT_UPDATE_MESSAGE; el catálogo conserva el suyo', () => {
+    expect(
+      mapConstraintError(
+        adapterError('P2002', {
+          index: 'inventories_org_variant_warehouse_key',
+        }),
+      )?.message,
+    ).toBe(STOCK_CONCURRENT_UPDATE_MESSAGE);
+    expect(STOCK_CONCURRENT_UPDATE_MESSAGE).toBe(
+      'Otra operación modificó las existencias al mismo tiempo; vuelve a intentarlo',
+    );
+    expect(
+      mapConstraintError(
+        adapterError('P2002', { index: 'product_prices_one_current_key' }),
+      )?.message,
+    ).toBe(CONCURRENT_UPDATE_MESSAGE);
+    expect(
+      mapConstraintError(
+        adapterError('P2002', { index: 'warehouses_branch_id_key' }),
+      )?.message,
+    ).toBe(
+      'Otro usuario cambió el almacén predeterminado al mismo tiempo; vuelve a intentarlo',
+    );
+  });
 
   it('un error solo con meta.target no se mapea', () => {
     const withTarget = new Prisma.PrismaClientKnownRequestError('duplicado', {
