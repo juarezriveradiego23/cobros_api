@@ -6,4 +6,9 @@ Reglas que la API aplica y que el front y los módulos siguientes deben respetar
   límites de peticiones (rate limiting).
 - [Roles y permisos](roles-y-permisos.md): convención de permisos, matriz de los roles de sistema,
   regla anti-escalada y "siempre queda un administrador".
-- [IVA](iva.md): precios con IVA incluido y cómo se calcula la base (la usará el catálogo).
+- [Impuestos por producto](iva.md): perfiles de IVA (16 %, 8 %, 0 %, exento), precio con IVA incluido, cálculo
+  de la base y redondeo, IEPS deshabilitado.
+- [Precios](precios.md): historial de precios, cambio de perfil de IVA, "precio en la fecha X" y precio por
+  organización.
+- [Catálogo](catalogo.md): variantes y atributos, SKU, códigos de barras y EAN-13 interno, unidades,
+  categorías y límites.

@@ -4,6 +4,9 @@
 
 - [Autenticación, usuarios, roles y sucursales](auth.md): login con usuario y PIN, refresh, cookie web,
   administración de usuarios y catálogo de `errorCode`.
+- [Catálogo de productos](catalogo.md): productos, variantes, precios con IVA incluido e historial, códigos de
+  barras, imágenes (subida multipart y lectura por la API), categorías, marcas, unidades, tipos de respuesta,
+  `errorCode` del catálogo y ejemplos con curl.
 
 ## Rutas
 

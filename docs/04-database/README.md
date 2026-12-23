@@ -121,10 +121,18 @@ uno solo para desarrollo). Crea o actualiza:
 - la organización `demo` con la sucursal `matriz` y el almacén `principal` (por defecto),
 - los cuatro roles de sistema con sus permisos exactamente como `ROLE_MATRIX`,
 - el usuario `admin` (empleado `ADM-001`, rol `admin`, `must_change_pin = true`) **solo si no existe**. Si ya
-  existe no toca su PIN, estado ni bloqueo.
+  existe no toca su PIN, estado ni bloqueo,
+- las ocho unidades de medida (`pza`, `kg`, `g`, `l`, `ml`, `m`, `caja`, `paq`; no pisa las que ya existan),
+- un catálogo de ejemplo de 5 productos (`src/database/seed/catalog-seed.ts`, `DEMO_CATALOG`) con categorías,
+  marcas, variantes, precio inicial y códigos EAN-13. Un producto se identifica por el SKU de su primera
+  variante: si ya existe, se salta completo (no se actualiza). No se audita.
 
 Con `SEED_EXTRA_ORGANIZATION=true` repite lo mismo para `demo-b` (solo para probar el aislamiento entre
-organizaciones en local).
+organizaciones en local), con otro catálogo de 4 productos (`DEMO_B_CATALOG`) sin nombres, SKU ni códigos en
+común con el de `demo`. El resumen impreso agrega `catálogo: N creados, M ya existían` por organización.
+
+`npm run db:seed:qa` crea los usuarios de prueba de `demo-b` (ver `../05-testing/README.md`, "Credenciales de
+prueba").
 
 Las convenciones para los modelos futuros están en `../02-architecture/README.md`.
 

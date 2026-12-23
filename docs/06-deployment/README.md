@@ -22,7 +22,7 @@ sudo usermod -aG docker "$USER"   # cerrar sesión y volver a entrar
 git clone <url> cobros_api && cd cobros_api
 cp .env.example .env
 npm install            # también genera el cliente Prisma
-npm run db:up          # postgres (5433) y redis (6379)
+npm run db:up          # postgres (5433), redis (6379) y minio (9000/9001)
 npm run prisma:migrate
 npm run start:dev      # http://localhost:3000/api/v1/health
 ```
@@ -51,11 +51,58 @@ Si en el equipo hay un PostgreSQL instalado en el puerto 5432, no hay conflicto:
 Los scripts de `package.json` no usan sintaxis de bash, así que funcionan igual en PowerShell y CMD.
 Las URLs usan `127.0.0.1` en vez de `localhost` para que Windows no intente conectar por IPv6 (`::1`).
 
+## MinIO (imágenes del catálogo)
+
+`npm run db:up` (`docker compose up -d --wait`) también levanta MinIO y espera a que quede `healthy`. Sirve
+igual en Linux y en Docker Desktop de Windows (la ruta relativa `./docker/minio` del volumen funciona en los
+dos; `start_interval` del healthcheck pide Docker Engine 25 o superior, que trae Docker Desktop actual).
+
+| Qué | Dónde |
+| --- | --- |
+| API S3 | `http://127.0.0.1:9000` (`S3_ENDPOINT` de `.env`) |
+| Consola web | <http://127.0.0.1:9001>, usuario `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` de `.env` |
+| Buckets | `cobros` (`S3_BUCKET`, desarrollo) y `cobros-test` (pruebas e2e), privados |
+| Usuario de la API | `S3_ACCESS_KEY` / `S3_SECRET_KEY`, con la política `cobros-api` (solo esos buckets) |
+| Volumen | `cobros_miniodata` |
+
+- Los puertos solo escuchan en `127.0.0.1`. Si 9000 o 9001 están ocupados, cambia `MINIO_PORT` /
+  `MINIO_CONSOLE_PORT` y `S3_ENDPOINT` en `.env`.
+- La imagen es `pgsty/minio` (fork comunitario; MinIO ya no publica imágenes de la edición comunitaria), fijada
+  por tag y digest. Detalle en `../02-architecture/almacenamiento.md`.
+- El healthcheck aprovisiona buckets, política y usuario una vez por contenedor (deja una marca en `/tmp`). Si
+  cambias `S3_BUCKET`, `S3_TEST_BUCKET`, `S3_ACCESS_KEY` o `S3_SECRET_KEY` en `.env`, recrea el contenedor para
+  que vuelva a aprovisionar (los objetos quedan en el volumen):
+  ```bash
+  docker compose up -d --force-recreate minio
+  ```
+- Revisar desde la terminal (Linux y PowerShell):
+  ```bash
+  docker exec cobros-minio-1 mc ls local/                     # buckets
+  docker exec cobros-minio-1 mc ls --recursive local/cobros   # objetos de desarrollo
+  ```
+- La API arranca aunque MinIO esté caído; solo la subida y la lectura de imágenes responden 503
+  `storage_unavailable`.
+
+### Producción
+
+- Usar un bucket **privado** (sin acceso anónimo ni política pública) de S3 u otro compatible. No hace falta
+  CORS en el bucket: el navegador nunca habla con él, las imágenes pasan por la API.
+- Crear una clave de acceso solo para la API con la misma política que `docker/minio/provision.sh`: `s3:GetObject`,
+  `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` y `s3:GetBucketLocation` sobre ese bucket
+  (`arn:aws:s3:::<bucket>` y `arn:aws:s3:::<bucket>/*`), nada más. Nunca usar la cuenta root ni una clave con
+  permisos de administración.
+- Variables: `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` (fuera del repositorio), `S3_REGION`, `S3_ENDPOINT`
+  solo si no es AWS, y `S3_FORCE_PATH_STYLE=true` solo si el proveedor lo pide. `MINIO_*` y `S3_TEST_BUCKET` no
+  se usan en producción.
+- El bucket lo crea la infraestructura, no la API (la API no tiene permiso para crear buckets).
+
 ## API en Docker (opcional)
 
 ```bash
-npm run api:docker    # construye la imagen (Dockerfile multi-etapa) y levanta postgres, redis y api
+npm run api:docker    # construye la imagen (Dockerfile multi-etapa) y levanta postgres, redis, minio y api
 ```
+
+Dentro del perfil `api`, la API usa `S3_ENDPOINT=http://minio:9000` y espera a que MinIO esté sano.
 
 La imagen no aplica migraciones al arrancar; aplícalas antes con `npm run prisma:deploy`.
 
