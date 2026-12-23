@@ -87,7 +87,7 @@ El detalle con comandos y salidas está en la evidencia de la tarea (`.agents/ta
 - **AC 28**: conteos de todas las tablas de `cobros` y `mc ls --recursive local/cobros` idénticos antes y después de API-ALL; `local/cobros-test` vacío.
 - **AC 29 / RNF-02**: el log de la API no tiene `X-Amz-Signature`, `AWS4`, JWT (`eyJ`), secretos JWT, claves S3 ni PIN de prueba.
 - **EXPLAIN (ANALYZE)**: `by-barcode` usa Index Scan en `barcodes_org_code_key`. El listado combinado usa `products_organization_id_is_active_name_idx` y filtra; no usa `products_search_name_trgm_idx` con el volumen actual (ver pendientes).
-- **Front**: `flutter analyze` sin problemas; `flutter test` **147 pruebas**; sin `package:flutter/material.dart`; `flutter build web --dart-define-from-file=config/dev.json` y `flutter build linux` correctos (`build/` borrado después). Integración en Linux contra la API en 3100 con `qa-admin` de `demo-b`: `catalog_test.dart` y `auth_login_test.dart` pasan. La primera corrida de `catalog_test.dart` falló porque buscaba la tarjeta de la variante y la fila nueva fuera de la ventana (listas perezosas). Se corrigió la prueba para que se desplace hasta ellas (`fix:` en el front).
+- **Front**: `flutter analyze` sin problemas; `flutter test` **149 pruebas** (147 en la primera pasada; 149 tras `c6fc1a1`); sin `package:flutter/material.dart`; `flutter build web --dart-define-from-file=config/dev.json` y `flutter build linux` correctos (`build/` borrado después). Integración en Linux contra la API en 3100 con `qa-admin` de `demo-b`: `catalog_test.dart` y `auth_login_test.dart` pasan. La primera corrida de `catalog_test.dart` falló porque buscaba la tarjeta de la variante y la fila nueva fuera de la ventana (listas perezosas). Se corrigió la prueba para que se desplace hasta ellas (`fix:` en el front).
 - **Al final**: la API de 3100 detenida, puerto libre; postgres, redis y minio corriendo.
 
 ## 5. Commits y ramas
@@ -95,7 +95,8 @@ El detalle con comandos y salidas está en la evidencia de la tarea (`.agents/ta
 ### `cobros_api` (`feature/catalogo`, `git log --oneline develop..feature/catalogo`)
 
 ```
-docs: reporte del módulo de catálogo   (este documento)
+bcae01a fix: referencias del alta y edición de unidades con bloqueo dentro de la transacción
+417290d docs: reporte del módulo de catálogo   (este documento)
 70d2a23 docs: contrato del catálogo, impuestos, precios, permisos, almacenamiento, pruebas y despliegue
 e18f1ea feat: usuarios QA de demo-b con PIN desde variables de entorno
 ecb701e feat: seed de unidades y catálogo de ejemplo en demo y demo-b
@@ -112,6 +113,7 @@ c21b62a feat: módulo catalog con unidades, categorías y marcas
 ### `cobros_front` (`feature/catalogo`, `git log --oneline develop..feature/catalogo`)
 
 ```
+c6fc1a1 fix: la lista de productos descarta respuestas obsoletas y el límite de imagen sale de la API
 0235e26 fix: integración del catálogo desplaza la lista y el detalle antes de buscar filas fuera de la ventana
 d8614c6 docs: README del catálogo
 1f5dde4 test: integración del catálogo y login con usuario QA de demo-b
@@ -142,6 +144,12 @@ b71c3de feat: pantallas del catálogo, rutas protegidas y menú
 - `mobile_scanner` en web descarga ZXing de unpkg en tiempo de ejecución.
 - Prisma 7.10.1 (`@prisma/adapter-pg`) imprime `DeprecationWarning: Calling client.query() when the client is already executing a query` al resolver `include` anidados dentro de `$transaction`; no afecta resultados y depende de una versión futura de la dependencia.
 - Las respuestas 400 del `ValidationPipe` global no traen `statusCode` en el cuerpo (también en `/auth/login`, de la fase anterior).
+
+Hallazgos no bloqueantes (NIT) de la segunda revisión del código:
+
+- **Reporte desactualizado**: §4 decía 147 pruebas del front y §5 no listaba `bcae01a` (API) ni `c6fc1a1` (front). Corregido en este documento; los SHA de los merges a `develop` están en la evidencia de la tarea.
+- **Bloqueos sin prueba automatizada**: el `FOR SHARE` de `assertReferences` (`src/modules/catalog/products.service.ts`) y el `FOR UPDATE` de `UnitsService.update` (`src/modules/catalog/units.service.ts`) solo se comprobaron a mano con dos sesiones de psql; ninguna prueba falla si se quitan. Opcional: agregar un caso en `test/catalog-tx.e2e-spec.ts`.
+- **`IMAGE_MAX_MB` duplicado a mano**: la ayuda de la galería del front (`lib/app/config/app_config.dart`, `widgets/product_images_section.dart`) muestra el dart-define `IMAGE_MAX_MB` y no el límite de la API. Si cambia `IMAGE_MAX_BYTES` sin cambiar el dart-define, la ayuda da una cifra falsa (el 413 sí muestra la correcta).
 
 NIT de la revisión del diseño aplicados:
 
