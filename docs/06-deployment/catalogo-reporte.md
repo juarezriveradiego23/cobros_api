@@ -135,6 +135,9 @@ b71c3de feat: pantallas del catálogo, rutas protegidas y menú
 - La fila `sku` (e `internal_barcode`) de `sequences` queda bloqueada durante el alta, así que dos altas con SKU autogenerado en la misma organización se ejecutan una tras otra. Si el POS o una importación masiva lo necesitan, se reservarán números en una transacción corta aparte.
 - `escapeLike`/`AtLeastOneOf` siguen duplicados en `users` (no se unificaron en esta fase).
 - Las imágenes no se redimensionan; en Android/iOS `image_picker` reduce a 2000 px y calidad 85, en escritorio y web el límite de 5 MB lo aplica la API (413).
+- Sin miniaturas en el servidor: las filas de la lista (48 px) y las miniaturas del detalle descargan la imagen original (hasta 5 MB en web y escritorio, donde `image_picker` no la reduce). Con `autoDispose`, en Linux y Windows una fila que vuelve a la vista la pide otra vez, porque Dio no usa la caché HTTP.
+- La evidencia en vivo (curl) no ejercita desactivar/reactivar un producto ni leer desde `demo-b` una imagen real de `demo` (`demo` no tiene imágenes; el 404 se probó con el producto de `demo` y una imagen de `demo-b`). Los dos casos están cubiertos solo por e2e: `test/catalog-products.e2e-spec.ts` ("desactivar y reactivar el producto") y `test/catalog-tenancy.e2e-spec.ts` ("404 al subir, ver, ordenar, marcar y quitar imágenes de A").
+- `db:seed:qa` se niega solo con `NODE_ENV=production`; contra otra base crearía `demo-b` y usuarios con los PIN de `.env.example`. Está documentado en `docs/05-testing/README.md` que se corre solo contra la base de desarrollo local.
 - Cambiar la unidad de un producto se permite mientras no haya inventario ni ventas; esa fase lo restringirá.
 - `mobile_scanner` en web descarga ZXing de unpkg en tiempo de ejecución.
 - Prisma 7.10.1 (`@prisma/adapter-pg`) imprime `DeprecationWarning: Calling client.query() when the client is already executing a query` al resolver `include` anidados dentro de `$transaction`; no afecta resultados y depende de una versión futura de la dependencia.
@@ -146,3 +149,9 @@ NIT de la revisión del diseño aplicados:
 - **N2**: `catalog-tx.e2e-spec.ts` prepara los datos por HTTP y provoca el interbloqueo directamente con dos transacciones, sin HTTP.
 - **N3**: `NewVariant.toJson` manda `'price': ?price?.toStringAsFixed(2)` y el diálogo "Agregar variante" usa `VariantDraftEditor`, con prueba del Almacenista sin campo de precio.
 - **N4**: tipos `BarcodeView`/`ProductImageView` en la API y `BarcodeInfo` en Dart.
+
+Hallazgos de la revisión del código corregidos:
+- La lista de productos del front descarta la respuesta de una consulta anterior (contador de generación) y manda la nueva al cambiar un filtro o buscar con una carga pendiente; prueba de widget con una respuesta pendiente.
+- El 413 `image_too_large` muestra el mensaje de la API (calculado desde `IMAGE_MAX_BYTES`); la ayuda de la galería toma la cifra de `IMAGE_MAX_MB` (dart-define, 5 por defecto).
+- `ProductsService.create` valida unidad, categoría y marca activas dentro de la transacción con `FOR SHARE` (también la edición), así que una desactivación simultánea espera o el alta ve la fila inactiva.
+- `UnitsService.update` lee la unidad con `FOR UPDATE` antes de validar `allowsFraction`/`precision`.

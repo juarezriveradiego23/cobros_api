@@ -126,6 +126,10 @@ npm run db:seed:qa
   pide, falla.
 - `.env.example` trae `QA_ADMIN_PIN=482916`, `QA_CASHIER_PIN=593027` y `QA_WAREHOUSE_PIN=604138`, solo para
   desarrollo.
+- Se corre solo contra la base de desarrollo local (`cobros` del contenedor en `127.0.0.1:5433`). La e2e usa
+  `cobros_test` por su cuenta. La guardia solo mira `NODE_ENV`: contra cualquier otra base (por ejemplo, con
+  un `.env` copiado sin `NODE_ENV=production`) crearía `demo-b`, su catálogo y los tres usuarios con los PIN
+  conocidos de `.env.example`. Revisa `DATABASE_URL` antes de correrlo.
 
 Ejemplo de login:
 

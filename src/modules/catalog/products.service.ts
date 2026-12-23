@@ -145,7 +145,7 @@ export class ProductsService {
     };
   }
 
-  /** Alta en el orden exacto de design §5.10. */
+  /** Alta en el orden de design §5.10, con las referencias dentro de la transacción. */
   async create(
     actor: AuthUser,
     dto: CreateProductDto,
@@ -160,15 +160,16 @@ export class ProductsService {
     ) {
       this.catalogTx.requirePermission(actor, PERMISSIONS.PRICES_UPDATE);
     }
-    // 2. Referencias activas de la organización.
-    await this.assertReferences(this.prisma, actor, {
-      unitId: dto.unitId,
-      categoryId: dto.categoryId ?? null,
-      brandId: dto.brandId ?? null,
-    });
-    // 3. Transacción larga.
+    // 2. Transacción larga.
     return this.catalogTx.write(
       async (tx) => {
+        // 3. Referencias activas de la organización, bloqueadas hasta el
+        // final para que una desactivación simultánea espere.
+        await this.assertReferences(tx, actor, {
+          unitId: dto.unitId,
+          categoryId: dto.categoryId ?? null,
+          brandId: dto.brandId ?? null,
+        });
         // 4. Producto.
         const product = await tx.product.create({
           data: {
@@ -496,10 +497,11 @@ export class ProductsService {
 
   /**
    * Unidad, categoría y marca activas de la organización (en ese orden);
-   * `null` = no se comprueba.
+   * `null` = no se comprueba. `FOR SHARE`: una desactivación simultánea
+   * espera a que termine la transacción (o esta ve la fila ya inactiva).
    */
   private async assertReferences(
-    client: Tx,
+    tx: Tx,
     actor: AuthUser,
     refs: {
       unitId: string | null;
@@ -509,25 +511,28 @@ export class ProductsService {
   ): Promise<void> {
     const organizationId = actor.organizationId;
     if (refs.unitId) {
-      const unit = await client.unit.findFirst({
-        where: { organizationId, id: refs.unitId, isActive: true },
-        select: { id: true },
-      });
-      if (!unit) throw invalidUnit();
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM units
+        WHERE organization_id = ${organizationId}::uuid
+          AND id = ${refs.unitId}::uuid AND is_active
+        FOR SHARE`;
+      if (rows.length === 0) throw invalidUnit();
     }
     if (refs.categoryId) {
-      const category = await client.category.findFirst({
-        where: { organizationId, id: refs.categoryId, isActive: true },
-        select: { id: true },
-      });
-      if (!category) throw invalidCategory();
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM categories
+        WHERE organization_id = ${organizationId}::uuid
+          AND id = ${refs.categoryId}::uuid AND is_active
+        FOR SHARE`;
+      if (rows.length === 0) throw invalidCategory();
     }
     if (refs.brandId) {
-      const brand = await client.brand.findFirst({
-        where: { organizationId, id: refs.brandId, isActive: true },
-        select: { id: true },
-      });
-      if (!brand) throw invalidBrand();
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM brands
+        WHERE organization_id = ${organizationId}::uuid
+          AND id = ${refs.brandId}::uuid AND is_active
+        FOR SHARE`;
+      if (rows.length === 0) throw invalidBrand();
     }
   }
 }

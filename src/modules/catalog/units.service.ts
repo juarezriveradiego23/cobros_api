@@ -71,6 +71,12 @@ export class UnitsService {
     context: RequestContext,
   ): Promise<UnitInfo> {
     return this.catalogTx.write(async (tx) => {
+      // FOR UPDATE: el par allowsFraction/precision se valida contra la fila
+      // vigente; dos PATCH simultáneos no pueden violar units_precision_check.
+      await tx.$queryRaw`
+        SELECT id FROM units
+        WHERE organization_id = ${actor.organizationId}::uuid AND id = ${id}::uuid
+        FOR UPDATE`;
       const unit = await this.find(tx, actor, id);
       const allowsFraction = dto.allowsFraction ?? unit.allowsFraction;
       const precision = dto.precision ?? unit.precision;
