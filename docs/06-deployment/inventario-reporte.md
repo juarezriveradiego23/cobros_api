@@ -91,7 +91,7 @@ El detalle con comandos y salidas está en la evidencia de la tarea (`.agents/ta
   9. Variante de `demo` con el token de `demo-b` → 404 `variant_not_found`.
   10. `npm run inventory:reconcile` → "0 diferencias".
 - **Logs (AC 26 y RNF-02)**: el log de la API en el 3100 no contiene los PIN de QA ni el del seed, JWT (`eyJ`), tokens `Bearer`, la cookie `__Secure-cobros_rt` ni el campo `pin`; las cabeceras `authorization` salen como `[oculto]`. La única coincidencia de `Bearer ` es la cabecera de respuesta `www-authenticate: Bearer realm="api"` del 401.
-- **Front (AC 29–33)**: `flutter analyze` sin problemas; `flutter test` **216 pruebas** (149 en `develop`); sin `package:flutter/material.dart`; `flutter build web --dart-define-from-file=config/dev.json` y `flutter build linux` correctos (`build/` borrado después). Integración en Linux (`DISPLAY=:1`) contra la API en 3100 con `qa-admin` de `demo-b`: `inventory_test.dart` (ajuste aplicado, existencia +1 y folio arriba en el kardex), `auth_login_test.dart`, `catalog_test.dart` y `app_test.dart` pasan a la primera. Después, `npm run inventory:reconcile` → 0 diferencias.
+- **Front (AC 29–33)**: `flutter analyze` sin problemas; `flutter test` **221 pruebas** (149 en `develop`; 216 al cierre de la integración y 5 de la corrección de convergencia, §5); sin `package:flutter/material.dart`; `flutter build web --dart-define-from-file=config/dev.json` y `flutter build linux` correctos (`build/` borrado después). Integración en Linux (`DISPLAY=:1`) contra la API en 3100 con `qa-admin` de `demo-b`: `inventory_test.dart` (ajuste aplicado, existencia +1 y folio arriba en el kardex), `auth_login_test.dart`, `catalog_test.dart` y `app_test.dart` pasan a la primera. Después, `npm run inventory:reconcile` → 0 diferencias.
 - **Al final**: la API de 3100 detenida y el puerto libre; postgres, redis y minio corriendo.
 
 ## 5. Commits y ramas
@@ -117,6 +117,7 @@ ded864d feat: permisos de inventario y CORS de Idempotency-Key
 ### `cobros_front` (`feature/inventario`, `git log --oneline develop..feature/inventario`)
 
 ```
+f080c24 fix: mensaje de concurrent_update del inventario sin el texto del catálogo
 3032afd docs: README de inventario
 b7fda8a test: rutas e integración de inventario
 669958f feat: existencias en el detalle de producto
@@ -130,6 +131,13 @@ c6f7084 feat: APIs de inventario
 ```
 
 La verificación en vivo y la integración no encontraron errores, así que no hubo commits `fix:` ni `test:` en esta etapa.
+
+La verificación de integración entre features (convergencia) encontró una costura en el front: con 409
+`concurrent_update`, guardar, desactivar o reactivar un almacén y cancelar un ajuste o una transferencia mostraban
+el texto del catálogo ("Otro usuario modificó el producto…"). `f080c24` hace que todo `features/inventory` use
+`InventoryFailure`, que para `concurrent_update` muestra el mensaje de la API (existencias o almacén predeterminado)
+y, si no viene, "Otro usuario modificó este registro al mismo tiempo; vuelve a intentarlo."; lo prueban
+`inventory_conflicts_test.dart` (5 casos) y `inventory_api_test.dart`.
 
 ## 6. Revisión del diseño: los 3 NIT de la aprobación
 
@@ -145,7 +153,7 @@ La revisión final aprobó el diseño con tres NIT. Los tres se aplicaron en el 
 
 - **Editar un borrador sin `inventory.read_costs`**: el formulario no muestra el costo y el `PUT` lo omite, así que si otro usuario capturó un costo en ese borrador, se borra al guardar. La API decide (un `initial_stock` sin costo responde 400). Hoy solo el Cajero no tiene el permiso y no puede editar ajustes; solo pasa con un rol a la medida.
 - **Cambiar el almacén en el formulario de ajuste** borra la "Existencia actual" de referencia de las partidas; vuelve a verse al guardar el borrador.
-- **Sin prueba de widget de `WarehousesPage`** (el plan no la pide); `app_router_test` navega a ella.
+- **`WarehousesPage` solo tiene prueba de widget de los errores** (`inventory_conflicts_test.dart`: desactivar, reactivar y marcar predeterminado con `concurrent_update`); el alta y la edición correctas no tienen prueba de widget (el plan no la pide) y `app_router_test` navega a ella.
 - **Datos de prueba en `cobros`**: la prueba en vivo deja el almacén `qa-tr` (con existencia, por eso no se puede desactivar) y un producto `CURL-CONC-<n>` por corrida en `demo-b`; la integración suma 1 a `DEMOB-SEM-1K` en `principal` en cada corrida. Todo sale de movimientos y la conciliación cuadra.
 - El aviso `DeprecationWarning: Calling client.query() when the client is already executing a query` sale en algunas e2e; también sale en `develop` (`catalog-tx.e2e-spec.ts`), no lo introduce esta fase.
 - `prisma db seed` avisa que hay Prisma 8.0.1; no se actualizó (cambio mayor, fuera de alcance). `flutter build web` imprime avisos del dry-run de Wasm que no bloquean el build.
