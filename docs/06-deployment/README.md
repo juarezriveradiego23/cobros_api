@@ -106,6 +106,11 @@ Dentro del perfil `api`, la API usa `S3_ENDPOINT=http://minio:9000` y espera a q
 
 La imagen no aplica migraciones al arrancar; aplícalas antes con `npm run prisma:deploy`.
 
+## Reportes
+
+- [Inventario (fase 4, existencias)](inventario-reporte.md): lo implementado, decisiones, verificación en vivo,
+  commits y pendientes.
+
 ## Pendiente (cuando haya servidor)
 
 - nginx como proxy inverso con HTTPS.
