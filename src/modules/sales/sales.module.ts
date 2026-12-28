@@ -16,6 +16,8 @@ import { PosService } from './pos.service.js';
 import { SaleCancellationService } from './sale-cancellation.service.js';
 import { SalesController } from './sales.controller.js';
 import { SalesService } from './sales.service.js';
+import { TicketSettingsController } from './ticket-settings.controller.js';
+import { TicketSettingsService } from './ticket-settings.service.js';
 
 /**
  * Ventas, pagos y cajas (fases 5 y 6, design §1). Un solo módulo porque
@@ -33,6 +35,7 @@ import { SalesService } from './sales.service.js';
     PaymentMethodsController,
     SalesController,
     PaymentsController,
+    TicketSettingsController,
   ],
   providers: [
     CommerceTx,
@@ -44,6 +47,7 @@ import { SalesService } from './sales.service.js';
     SalesService,
     SaleCancellationService,
     PaymentsService,
+    TicketSettingsService,
   ],
 })
 export class SalesModule {}
