@@ -15,6 +15,12 @@ import {
   seedCatalogSample,
   seedUnits,
 } from './catalog-seed.js';
+import {
+  DEMO_B_INVENTORY,
+  DEMO_INVENTORY,
+  type InventorySeedSummary,
+  seedInventorySample,
+} from './inventory-seed.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -45,6 +51,8 @@ export interface OrganizationSeedSummary {
    * existía). Solo en las organizaciones que lo reciben (`demo`, `demo-b`).
    */
   catalog?: CatalogSeedSummary;
+  /** Existencias de ejemplo (por movimientos), en las mismas organizaciones que `catalog`. */
+  inventory?: InventorySeedSummary;
 }
 
 export interface SeedSummary {
@@ -273,6 +281,11 @@ export async function seed(
         demo.organizationId,
         DEMO_CATALOG,
       );
+      demo.inventory = await seedInventorySample(
+        tx,
+        demo.organizationId,
+        DEMO_INVENTORY,
+      );
       const organizations = [demo];
       if (options.extraOrganization) {
         const extra = await seedOrganization(tx, {
@@ -283,6 +296,11 @@ export async function seed(
           tx,
           extra.organizationId,
           DEMO_B_CATALOG,
+        );
+        extra.inventory = await seedInventorySample(
+          tx,
+          extra.organizationId,
+          DEMO_B_INVENTORY,
         );
         organizations.push(extra);
       }

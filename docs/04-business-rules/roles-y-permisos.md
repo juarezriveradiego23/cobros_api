@@ -34,13 +34,26 @@ Cada organización tiene los cuatro roles de sistema (`is_system = true`), cread
 | `categories.manage` | Administrar categorías | ✔ | ✔ | | |
 | `brands.manage` | Administrar marcas | ✔ | ✔ | | |
 | `units.manage` | Administrar unidades de medida | ✔ | ✔ | | |
+| `inventory.read` | Ver existencias, kardex, ajustes, transferencias y almacenes | ✔ | ✔ | ✔ | ✔ |
+| `inventory.adjust` | Crear, editar, aplicar y cancelar ajustes; fijar mínimos | ✔ | ✔ | | ✔ |
+| `inventory.transfer` | Crear, editar, enviar, recibir y cancelar transferencias | ✔ | ✔ | | ✔ |
+| `inventory.read_costs` | Ver y capturar costos de inventario | ✔ | ✔ | | ✔ |
+| `warehouses.manage` | Dar de alta, editar, desactivar y reactivar almacenes | ✔ | ✔ | | |
 
-- Cajero ("Opera la caja y consulta el catálogo"): solo `products.read`. Consulta productos, busca por código y
-  ve precios e imágenes; no cambia nada del catálogo.
-- Almacenista ("Opera el almacén; da de alta y edita productos"): `products.read`, `products.create` y
-  `products.update`. Da de alta y edita productos, variantes, códigos e imágenes, sin precio.
-- Cajero y Almacenista no tienen permisos de usuarios. Recibirán `sales.*` e `inventory.*` cuando existan esos
-  módulos.
+- Cajero ("Opera la caja y consulta el catálogo"): `products.read` e `inventory.read`. Consulta productos,
+  busca por código, ve precios e imágenes y consulta existencias, kardex y documentos de inventario **sin
+  costos**; no cambia nada del catálogo ni del inventario.
+- Almacenista ("Opera el almacén; da de alta y edita productos"): `products.read`, `products.create`,
+  `products.update` e `inventory.read`, `inventory.adjust`, `inventory.transfer` e `inventory.read_costs`. Da
+  de alta y edita productos, variantes, códigos e imágenes, sin precio; hace ajustes (incluida la existencia
+  inicial con su costo y los conteos), fija mínimos y opera transferencias. No administra almacenes.
+- Gerente y Administrador tienen todo el inventario, incluido `warehouses.manage`.
+- Cajero y Almacenista no tienen permisos de usuarios. Recibirán `sales.*` cuando exista ese módulo.
+- **`inventory.read_costs`** (y no `inventory.costs.read`): la CHECK `permissions_code_check` admite un solo
+  punto (`<dominio>.<acción>`). Sin este permiso las respuestas del inventario omiten las claves de costo, y un
+  cuerpo con `unitCost` responde 403 `permission_denied` sin guardar nada (regla de campo, como el precio).
+- `inventory.transfer` es uno solo para crear, enviar y recibir: con la matriz actual los cuatro roles tendrían la
+  misma combinación si se separara.
 - Los permisos de Cajero y Almacenista están dentro de los del Gerente, así que el Gerente los sigue
   administrando (regla anti-escalada, abajo).
 

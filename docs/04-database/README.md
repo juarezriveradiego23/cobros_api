@@ -19,6 +19,7 @@ npm run prisma:studio    # explorador web de datos
 | `init_infra` | `CREATE EXTENSION IF NOT EXISTS citext;`      |
 | `auth_rbac`  | Organizaciones, usuarios, roles y auditoría (abajo) |
 | `catalog`    | `CREATE EXTENSION IF NOT EXISTS pg_trgm;` y las tablas del catálogo de productos (abajo) |
+| `inventory`  | Saldos, libro de movimientos, ajustes, transferencias, lotes (sin lógica) e idempotencia; `organizations.allow_negative_stock` y `products.tracks_lots` (abajo) |
 
 ### Flujo para migraciones con CHECK
 
@@ -111,6 +112,37 @@ perfil (`IVA_0`/`EXENTO` con tasa e IVA 0); `valid_to >= valid_from`; códigos g
 imagen JPEG/PNG/WebP, tamaño `> 0`, `position >= 0` y `object_key` con prefijo `<organization_id>/`;
 `categories.parent_id <> id`; `sequences.next_value >= 1`.
 
+## Tablas de `inventory`
+
+Mismas convenciones: PK `uuid` v7 (`uuidv7()` en el SQL de bloqueo), `timestamptz(3)`, `UNIQUE(organization_id,
+id)` y FK compuestas `ON DELETE RESTRICT`. Cantidades `Decimal(13, 3)`, costos `Decimal(14, 4)`. Las
+restricciones que la API traduce a errores tienen nombre fijo (`map:`), igual que en el catálogo.
+
+| Tabla | Para qué | Restricciones principales |
+| --- | --- | --- |
+| `inventories` | Saldo por variante y almacén: `on_hand`, `reserved_quantity`, `average_cost`, `minimum_quantity`, `last_movement_seq` | `inventories_org_variant_warehouse_key` = `UNIQUE(organization_id, variant_id, warehouse_id)`; FK `inventories_org_variant_fkey`, `inventories_org_warehouse_fkey`; índices `(organization_id, warehouse_id)` y `(organization_id, updated_at)` |
+| `inventory_movements` | Libro de movimientos, **solo inserción**: tipo, cantidad con signo, costo, existencia y promedio resultantes, documento de origen, autor | `inventory_movements_kardex_key` = `UNIQUE(organization_id, variant_id, warehouse_id, sequence)`; `inventory_movements_adjustment_variant_key`; `inventory_movements_transfer_variant_type_key`; FK al saldo por `(organization_id, variant_id, warehouse_id)` |
+| `stock_adjustments` / `stock_adjustment_items` | Ajustes (folio `AJ-`, motivo, estado) y sus partidas (dirección, cantidad, contada, esperada, diferencia, costo) | `stock_adjustments_org_folio_key`; `stock_adjustment_items_adjustment_variant_key` (variante sin repetir) |
+| `stock_transfers` / `stock_transfer_items` | Transferencias (folio `TR-`, origen, destino, estado) y sus partidas (cantidad, costo enviado, recibida, faltante) | `stock_transfers_org_folio_key`; `stock_transfer_items_transfer_variant_key`; FK `stock_transfers_org_source_fkey` / `_destination_fkey` |
+| `stock_lots` | Lotes, sin lógica en esta fase | — |
+| `inventory_operations` | Claves de idempotencia: tipo de operación, documento y hash de la petición | PK `inventory_operations_pkey` = `(organization_id, operation_id)`; una operación por documento y tipo (`inventory_operations_adjustment_kind_key`, `inventory_operations_transfer_kind_key`) |
+
+Enums: `inventory_movement_type`, `stock_adjustment_reason`, `stock_adjustment_status`, `stock_transfer_status`,
+`stock_direction`, `inventory_operation_kind`.
+
+**Libro inmutable.** El trigger `inventory_movements_no_update_delete` (función `inventory_movements_immutable`)
+rechaza todo `UPDATE` y `DELETE` sobre `inventory_movements` con "inventory_movements es de solo inserción". Sin
+`ERRCODE` propio: llega a Prisma como error genérico (500). `TRUNCATE` sigue funcionando.
+
+**CHECK manuales** (30, al final de `migration.sql`): en `warehouses`, `warehouses_code_check`
+(`^[a-z0-9_-]{1,16}$`) y `warehouses_name_check` (1–60); saldo con `on_hand >= 0`, reservado ≥ 0, costo y mínimo
+en rango y `last_movement_seq >= 0`; movimientos con `sequence >= 1`, signo de la cantidad acorde al tipo, costo
+obligatorio en entradas y exactamente un documento para ajustes y transferencias (ninguno para los tipos
+reservados); folios `^AJ-[0-9]{6,}$` y `^TR-[0-9]{6,}$`, notas 1–500, fechas acordes al estado; partidas con
+`line_number` 1–200, cantidad y contada en rango, coherencia de conteo (`difference = counted − expected` y
+dirección según el signo), origen ≠ destino y `quantity = received + shortage` al recibir; `request_hash` de 64
+caracteres hex y documento acorde al tipo de operación.
+
 ## Seed
 
 `npm run db:seed` (`prisma db seed` → `jiti prisma/seed.ts`) es idempotente: se puede correr varias veces y deja
@@ -130,6 +162,14 @@ uno solo para desarrollo). Crea o actualiza:
 Con `SEED_EXTRA_ORGANIZATION=true` repite lo mismo para `demo-b` (solo para probar el aislamiento entre
 organizaciones en local), con otro catálogo de 4 productos (`DEMO_B_CATALOG`) sin nombres, SKU ni códigos en
 común con el de `demo`. El resumen impreso agrega `catálogo: N creados, M ya existían` por organización.
+
+Después del catálogo, cada organización recibe existencias de ejemplo en `principal`
+(`src/database/seed/inventory-seed.ts`, `DEMO_INVENTORY` y `DEMO_B_INVENTORY`): un ajuste `initial_stock`
+aplicado, sin actor, con sus movimientos del ledger y los mínimos de la tabla de
+`../04-business-rules/inventario.md`. Una línea se salta si la variante no existe o ya tiene movimientos
+(`last_movement_seq > 0`), y todas si `principal` falta o está inactivo; una segunda corrida no crea ajustes ni
+consume folios. El resumen imprime `inventario: N con existencia, M saltadas`. `npm run db:seed:qa` siembra las de
+`demo-b` con la misma regla, así que correr los dos seeds en cualquier orden no duplica nada.
 
 `npm run db:seed:qa` crea los usuarios de prueba de `demo-b` (ver `../05-testing/README.md`, "Credenciales de
 prueba").

@@ -3,7 +3,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
-import { unitNotFound, validationFailed } from './catalog-errors.js';
+import { unitInUse, unitNotFound, validationFailed } from './catalog-errors.js';
 import { toUnitInfo } from './catalog-mappers.js';
 import {
   CatalogTx,
@@ -83,6 +83,23 @@ export class UnitsService {
       const problem = unitPrecisionProblem(allowsFraction, precision);
       if (problem) {
         throw validationFailed(problem);
+      }
+      // Con movimientos, la precisión no baja (design §5.9): las cantidades
+      // registradas dejarían de caber en la unidad. Subirla se permite.
+      if (
+        precision < unit.precision ||
+        (unit.allowsFraction && !allowsFraction)
+      ) {
+        const movement = await tx.inventoryMovement.findFirst({
+          where: {
+            organizationId: actor.organizationId,
+            inventory: { variant: { product: { unitId: unit.id } } },
+          },
+          select: { id: true },
+        });
+        if (movement) {
+          throw unitInUse();
+        }
       }
       const data: Prisma.UnitUpdateInput = {};
       const changed: string[] = [];

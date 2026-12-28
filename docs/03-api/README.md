@@ -7,6 +7,9 @@
 - [Catálogo de productos](catalogo.md): productos, variantes, precios con IVA incluido e historial, códigos de
   barras, imágenes (subida multipart y lectura por la API), categorías, marcas, unidades, tipos de respuesta,
   `errorCode` del catálogo y ejemplos con curl.
+- [Inventario](inventario.md): almacenes, existencias, buscador de variantes, kardex, mínimos, ajustes y
+  transferencias; cantidades y costos como texto, costos ocultos, idempotencia con `Idempotency-Key`, `errorCode`
+  del inventario y ejemplos con curl contra `demo-b`.
 
 ## Rutas
 
@@ -25,8 +28,8 @@
 - CORS: con `NODE_ENV=development` se permite cualquier `http://localhost:<puerto>` y
   `http://127.0.0.1:<puerto>`. Además se permiten los orígenes exactos de `CORS_ORIGINS`
   (separados por coma). Los demás orígenes no reciben `Access-Control-Allow-Origin`.
-- CORS permite las cabeceras `Accept`, `Content-Type`, `Authorization` y `X-Cobros-Client`, con
-  credenciales, y expone `Retry-After`.
+- CORS permite las cabeceras `Accept`, `Content-Type`, `Authorization`, `X-Cobros-Client` e
+  `Idempotency-Key`, con credenciales, y expone `Retry-After` e `Idempotent-Replayed`.
 - Rate limiting por IP (`@nestjs/throttler`): 429 `too_many_requests` con `Retry-After`. Límites en
   `../04-business-rules/pin-y-bloqueo.md`.
 - Todas las rutas piden `Authorization: Bearer` salvo `health`, `auth/login`, `auth/refresh` y `auth/logout`.

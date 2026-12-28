@@ -11,6 +11,7 @@ import {
   invalidBrand,
   invalidCategory,
   invalidUnit,
+  unitChangeBlocked,
 } from './catalog-errors.js';
 import {
   categoryPlaces,
@@ -342,6 +343,23 @@ export class ProductsService {
         const product = await tx.product.findUniqueOrThrow({
           where: { organizationId_id: { organizationId, id } },
         });
+        // Con movimientos de inventario la unidad queda fija (design §5.9):
+        // el producto ya está bloqueado y el ledger lo toma FOR SHARE.
+        if (
+          dto.unitId !== undefined &&
+          dto.unitId.toLowerCase() !== product.unitId
+        ) {
+          const movement = await tx.inventoryMovement.findFirst({
+            where: {
+              organizationId,
+              inventory: { variant: { productId: id } },
+            },
+            select: { id: true },
+          });
+          if (movement) {
+            throw unitChangeBlocked();
+          }
+        }
         // Solo se validan las referencias que cambian: conservar una
         // inactiva es válido.
         await this.assertReferences(tx, actor, {

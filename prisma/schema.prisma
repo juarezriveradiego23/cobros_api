@@ -54,6 +54,8 @@ model Organization {
   code      String             @unique @db.Citext
   name      String
   status    OrganizationStatus @default(active)
+  /// Prevista para el POS: hoy ningún comando la usa (sin UI ni endpoint).
+  allowNegativeStock Boolean   @default(false) @map("allow_negative_stock")
   createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -66,6 +68,8 @@ model Organization {
   brands     Brand[]
   products   Product[]
   sequences  Sequence[]
+
+  inventoryOperations InventoryOperation[]
 
   @@map("organizations")
 }
@@ -100,6 +104,11 @@ model Warehouse {
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   branch Branch @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict)
+
+  inventories          Inventory[]
+  stockAdjustments     StockAdjustment[]
+  transfersOut         StockTransfer[]   @relation("StockTransferSource")
+  transfersIn          StockTransfer[]   @relation("StockTransferDestination")
 
   @@unique([organizationId, id])
   @@unique([organizationId, code])
@@ -147,6 +156,16 @@ model User {
   createdPrices        ProductPrice[]
   createdBarcodes      Barcode[]
   createdProductImages ProductImage[]
+
+  createdInventoryMovements  InventoryMovement[]  @relation("InventoryMovementCreatedBy")
+  createdStockAdjustments    StockAdjustment[]    @relation("StockAdjustmentCreatedBy")
+  appliedStockAdjustments    StockAdjustment[]    @relation("StockAdjustmentAppliedBy")
+  cancelledStockAdjustments  StockAdjustment[]    @relation("StockAdjustmentCancelledBy")
+  createdStockTransfers      StockTransfer[]      @relation("StockTransferCreatedBy")
+  sentStockTransfers         StockTransfer[]      @relation("StockTransferSentBy")
+  receivedStockTransfers     StockTransfer[]      @relation("StockTransferReceivedBy")
+  cancelledStockTransfers    StockTransfer[]      @relation("StockTransferCancelledBy")
+  createdInventoryOperations InventoryOperation[] @relation("InventoryOperationCreatedBy")
 
   @@unique([organizationId, id])
   @@unique([organizationId, username], map: "users_org_username_key")
@@ -419,6 +438,8 @@ model Product {
   /// IEPS previsto, deshabilitado: siempre NULL en esta fase.
   iepsFactor     IepsFactor? @map("ieps_factor")
   iepsValue      Decimal?    @map("ieps_value") @db.Decimal(12, 6)
+  /// Lotes previstos, deshabilitados: siempre false en esta fase.
+  tracksLots     Boolean     @default(false) @map("tracks_lots")
   isActive       Boolean     @default(true) @map("is_active")
   createdById    String?     @map("created_by") @db.Uuid
   createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -458,6 +479,11 @@ model ProductVariant {
   createdBy User?          @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
   prices    ProductPrice[]
   barcodes  Barcode[]
+
+  inventories          Inventory[]
+  stockAdjustmentItems StockAdjustmentItem[]
+  stockTransferItems   StockTransferItem[]
+  stockLots            StockLot[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, sku], map: "product_variants_org_sku_key")
@@ -538,4 +564,294 @@ model ProductImage {
   @@index([organizationId, productId, position])
   @@index([organizationId, updatedAt])
   @@map("product_images")
+}
+
+// ---------------------------------------------------------------------------
+// Inventario (fase 4, existencias)
+// ---------------------------------------------------------------------------
+
+/// Tipos de movimiento. Los cuatro últimos están reservados para ventas y
+/// compras: ninguna ruta de esta fase los genera.
+enum InventoryMovementType {
+  initial_stock
+  adjustment_in
+  adjustment_out
+  transfer_out
+  transfer_in
+  sale
+  sale_return
+  purchase_receipt
+  supplier_return
+
+  @@map("inventory_movement_type")
+}
+
+enum StockAdjustmentReason {
+  physical_count
+  shrinkage
+  damage
+  expiry
+  initial_stock
+  correction
+
+  @@map("stock_adjustment_reason")
+}
+
+enum StockAdjustmentStatus {
+  draft
+  applied
+  cancelled
+
+  @@map("stock_adjustment_status")
+}
+
+enum StockTransferStatus {
+  draft
+  sent
+  received
+  cancelled
+
+  @@map("stock_transfer_status")
+}
+
+enum StockDirection {
+  inbound
+  outbound
+
+  @@map("stock_direction")
+}
+
+enum InventoryOperationKind {
+  adjustment_apply
+  transfer_send
+  transfer_receive
+
+  @@map("inventory_operation_kind")
+}
+
+/// Saldo materializado por variante y almacén. Solo lo escribe
+/// InventoryLedgerService, en la transacción del movimiento.
+model Inventory {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  variantId        String   @map("variant_id") @db.Uuid
+  warehouseId      String   @map("warehouse_id") @db.Uuid
+  onHand           Decimal  @default(0) @map("on_hand") @db.Decimal(13, 3)
+  reservedQuantity Decimal  @default(0) @map("reserved_quantity") @db.Decimal(13, 3)
+  /// NULL hasta la primera entrada con costo.
+  averageCost      Decimal? @map("average_cost") @db.Decimal(14, 4)
+  minimumQuantity  Decimal? @map("minimum_quantity") @db.Decimal(13, 3)
+  /// `sequence` del último movimiento (0 = sin movimientos).
+  lastMovementSeq  Int      @default(0) @map("last_movement_seq")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  variant   ProductVariant      @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict, map: "inventories_org_variant_fkey")
+  warehouse Warehouse           @relation(fields: [organizationId, warehouseId], references: [organizationId, id], onDelete: Restrict, map: "inventories_org_warehouse_fkey")
+  movements InventoryMovement[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, variantId, warehouseId], map: "inventories_org_variant_warehouse_key")
+  @@index([organizationId, warehouseId])
+  @@index([organizationId, updatedAt])
+  @@map("inventories")
+}
+
+/// Libro de movimientos, solo inserción: el trigger
+/// inventory_movements_immutable rechaza UPDATE y DELETE.
+model InventoryMovement {
+  id               String                @id @default(uuid(7)) @db.Uuid
+  organizationId   String                @map("organization_id") @db.Uuid
+  variantId        String                @map("variant_id") @db.Uuid
+  warehouseId      String                @map("warehouse_id") @db.Uuid
+  /// 1, 2, … por fila de inventories: orden del kardex.
+  sequence         Int
+  type             InventoryMovementType
+  /// Con signo: > 0 entrada, < 0 salida.
+  quantity         Decimal               @db.Decimal(13, 3)
+  unitCost         Decimal?              @map("unit_cost") @db.Decimal(14, 4)
+  onHandAfter      Decimal               @map("on_hand_after") @db.Decimal(13, 3)
+  averageCostAfter Decimal?              @map("average_cost_after") @db.Decimal(14, 4)
+  adjustmentId     String?               @map("adjustment_id") @db.Uuid
+  transferId       String?               @map("transfer_id") @db.Uuid
+  createdById      String?               @map("created_by") @db.Uuid
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  inventory  Inventory        @relation(fields: [organizationId, variantId, warehouseId], references: [organizationId, variantId, warehouseId], onDelete: Restrict)
+  adjustment StockAdjustment? @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
+  transfer   StockTransfer?   @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
+  createdBy  User?            @relation("InventoryMovementCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, variantId, warehouseId, sequence], map: "inventory_movements_kardex_key")
+  @@unique([adjustmentId, variantId], map: "inventory_movements_adjustment_variant_key")
+  @@unique([transferId, variantId, type], map: "inventory_movements_transfer_variant_type_key")
+  @@index([organizationId, createdAt])
+  @@map("inventory_movements")
+}
+
+model StockAdjustment {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  organizationId String                @map("organization_id") @db.Uuid
+  warehouseId    String                @map("warehouse_id") @db.Uuid
+  /// AJ-000001, … (secuencia `stock_adjustment` de sequences).
+  folio          String
+  reason         StockAdjustmentReason
+  status         StockAdjustmentStatus @default(draft)
+  notes          String?
+  createdById    String?               @map("created_by") @db.Uuid
+  appliedById    String?               @map("applied_by") @db.Uuid
+  appliedAt      DateTime?             @map("applied_at") @db.Timestamptz(3)
+  cancelledById  String?               @map("cancelled_by") @db.Uuid
+  cancelledAt    DateTime?             @map("cancelled_at") @db.Timestamptz(3)
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  warehouse   Warehouse             @relation(fields: [organizationId, warehouseId], references: [organizationId, id], onDelete: Restrict, map: "stock_adjustments_org_warehouse_fkey")
+  createdBy   User?                 @relation("StockAdjustmentCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  appliedBy   User?                 @relation("StockAdjustmentAppliedBy", fields: [organizationId, appliedById], references: [organizationId, id], onDelete: Restrict)
+  cancelledBy User?                 @relation("StockAdjustmentCancelledBy", fields: [organizationId, cancelledById], references: [organizationId, id], onDelete: Restrict)
+  items       StockAdjustmentItem[]
+  movements   InventoryMovement[]
+  operations  InventoryOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, folio], map: "stock_adjustments_org_folio_key")
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@index([organizationId, warehouseId, createdAt(sort: Desc)])
+  @@map("stock_adjustments")
+}
+
+/// Partida de ajuste. Por cantidad: quantity + direction. Por conteo:
+/// counted_quantity; al aplicar se llenan expected_quantity, difference y,
+/// si la diferencia no es 0, quantity + direction.
+model StockAdjustmentItem {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  organizationId   String          @map("organization_id") @db.Uuid
+  adjustmentId     String          @map("adjustment_id") @db.Uuid
+  lineNumber       Int             @map("line_number") @db.SmallInt
+  variantId        String          @map("variant_id") @db.Uuid
+  direction        StockDirection?
+  quantity         Decimal?        @db.Decimal(13, 3)
+  countedQuantity  Decimal?        @map("counted_quantity") @db.Decimal(13, 3)
+  expectedQuantity Decimal?        @map("expected_quantity") @db.Decimal(13, 3)
+  difference       Decimal?        @db.Decimal(13, 3)
+  /// Costo capturado (entradas); el aplicado queda en el movimiento.
+  unitCost         Decimal?        @map("unit_cost") @db.Decimal(14, 4)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  adjustment StockAdjustment @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
+  variant    ProductVariant  @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict, map: "stock_adjustment_items_org_variant_fkey")
+
+  @@unique([organizationId, id])
+  @@unique([adjustmentId, lineNumber])
+  @@unique([adjustmentId, variantId], map: "stock_adjustment_items_adjustment_variant_key")
+  @@index([organizationId, variantId])
+  @@map("stock_adjustment_items")
+}
+
+model StockTransfer {
+  id                     String              @id @default(uuid(7)) @db.Uuid
+  organizationId         String              @map("organization_id") @db.Uuid
+  /// TR-000001, … (secuencia `stock_transfer`).
+  folio                  String
+  sourceWarehouseId      String              @map("source_warehouse_id") @db.Uuid
+  destinationWarehouseId String              @map("destination_warehouse_id") @db.Uuid
+  status                 StockTransferStatus @default(draft)
+  notes                  String?
+  createdById            String?             @map("created_by") @db.Uuid
+  sentById               String?             @map("sent_by") @db.Uuid
+  sentAt                 DateTime?           @map("sent_at") @db.Timestamptz(3)
+  receivedById           String?             @map("received_by") @db.Uuid
+  receivedAt             DateTime?           @map("received_at") @db.Timestamptz(3)
+  cancelledById          String?             @map("cancelled_by") @db.Uuid
+  cancelledAt            DateTime?           @map("cancelled_at") @db.Timestamptz(3)
+  createdAt              DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sourceWarehouse      Warehouse            @relation("StockTransferSource", fields: [organizationId, sourceWarehouseId], references: [organizationId, id], onDelete: Restrict, map: "stock_transfers_org_source_fkey")
+  destinationWarehouse Warehouse            @relation("StockTransferDestination", fields: [organizationId, destinationWarehouseId], references: [organizationId, id], onDelete: Restrict, map: "stock_transfers_org_destination_fkey")
+  createdBy            User?                @relation("StockTransferCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  sentBy               User?                @relation("StockTransferSentBy", fields: [organizationId, sentById], references: [organizationId, id], onDelete: Restrict)
+  receivedBy           User?                @relation("StockTransferReceivedBy", fields: [organizationId, receivedById], references: [organizationId, id], onDelete: Restrict)
+  cancelledBy          User?                @relation("StockTransferCancelledBy", fields: [organizationId, cancelledById], references: [organizationId, id], onDelete: Restrict)
+  items                StockTransferItem[]
+  movements            InventoryMovement[]
+  operations           InventoryOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, folio], map: "stock_transfers_org_folio_key")
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@index([organizationId, sourceWarehouseId, status])
+  @@index([organizationId, destinationWarehouseId, status])
+  @@map("stock_transfers")
+}
+
+model StockTransferItem {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  transferId       String   @map("transfer_id") @db.Uuid
+  lineNumber       Int      @map("line_number") @db.SmallInt
+  variantId        String   @map("variant_id") @db.Uuid
+  /// Cantidad enviada (se captura en el borrador).
+  quantity         Decimal  @db.Decimal(13, 3)
+  /// Promedio del origen al enviar.
+  sentUnitCost     Decimal? @map("sent_unit_cost") @db.Decimal(14, 4)
+  receivedQuantity Decimal? @map("received_quantity") @db.Decimal(13, 3)
+  /// quantity − received_quantity, al recibir.
+  shortageQuantity Decimal? @map("shortage_quantity") @db.Decimal(13, 3)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  transfer StockTransfer  @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
+  variant  ProductVariant @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict, map: "stock_transfer_items_org_variant_fkey")
+
+  @@unique([organizationId, id])
+  @@unique([transferId, lineNumber])
+  @@unique([transferId, variantId], map: "stock_transfer_items_transfer_variant_key")
+  @@index([organizationId, variantId])
+  @@map("stock_transfer_items")
+}
+
+/// Lotes y caducidades: estructura prevista y deshabilitada (sin rutas ni
+/// lógica; products.tracks_lots siempre false).
+model StockLot {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  variantId      String    @map("variant_id") @db.Uuid
+  lotNumber      String    @map("lot_number")
+  expiresOn      DateTime? @map("expires_on") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  variant ProductVariant @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, variantId, lotNumber])
+  @@map("stock_lots")
+}
+
+/// Claves de idempotencia (cabecera Idempotency-Key) de los comandos que
+/// mueven existencias. Solo inserción; no caducan en esta fase.
+model InventoryOperation {
+  organizationId String                 @map("organization_id") @db.Uuid
+  operationId    String                 @map("operation_id") @db.Uuid
+  kind           InventoryOperationKind
+  adjustmentId   String?                @map("adjustment_id") @db.Uuid
+  transferId     String?                @map("transfer_id") @db.Uuid
+  /// SHA-256 (hex) de la operación canónica (§ idempotencia).
+  requestHash    String                 @map("request_hash")
+  createdById    String?                @map("created_by") @db.Uuid
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  adjustment   StockAdjustment? @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
+  transfer     StockTransfer?   @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User?            @relation("InventoryOperationCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@id([organizationId, operationId], map: "inventory_operations_pkey")
+  @@unique([adjustmentId, kind], map: "inventory_operations_adjustment_kind_key")
+  @@unique([transferId, kind], map: "inventory_operations_transfer_kind_key")
+  @@map("inventory_operations")
 }

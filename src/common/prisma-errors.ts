@@ -28,6 +28,31 @@ export function constraintName(e: unknown): string | undefined {
 export const CONCURRENT_UPDATE_MESSAGE =
   'Otro usuario modificó el producto al mismo tiempo; vuelve a intentarlo';
 
+/** Mensaje de `concurrent_update` del inventario (CONFLICTS de inventario e InventoryTx). */
+export const STOCK_CONCURRENT_UPDATE_MESSAGE =
+  'Otra operación modificó las existencias al mismo tiempo; vuelve a intentarlo';
+
+const STOCK_CONCURRENT_UPDATE: [number, string, string] = [
+  409,
+  'concurrent_update',
+  STOCK_CONCURRENT_UPDATE_MESSAGE,
+];
+const INVALID_WAREHOUSE: [number, string, string] = [
+  400,
+  'invalid_warehouse',
+  'El almacén no existe o está inactivo',
+];
+const INVALID_VARIANT: [number, string, string] = [
+  400,
+  'invalid_variant',
+  'La variante no existe',
+];
+const REPEATED_VARIANTS: [number, string, string] = [
+  400,
+  'validation_failed',
+  'Hay variantes repetidas en las partidas',
+];
+
 const CONFLICTS: Record<
   string,
   [status: number, errorCode: string, message: string]
@@ -111,6 +136,45 @@ const CONFLICTS: Record<
     'invalid_category_parent',
     'La categoría padre no es válida: no existe',
   ],
+  // Inventario (design §9.5).
+  warehouses_organization_id_code_key: [
+    409,
+    'warehouse_code_taken',
+    'Ya existe un almacén con ese código',
+  ],
+  // No es de existencias: lleva su propio mensaje.
+  warehouses_branch_id_key: [
+    409,
+    'concurrent_update',
+    'Otro usuario cambió el almacén predeterminado al mismo tiempo; vuelve a intentarlo',
+  ],
+  warehouses_organization_id_branch_id_fkey: [
+    400,
+    'invalid_branch',
+    'La sucursal no existe',
+  ],
+  inventory_operations_pkey: [
+    409,
+    'idempotency_key_reused',
+    'Esa clave de idempotencia ya se usó en otra operación',
+  ],
+  inventory_operations_adjustment_kind_key: STOCK_CONCURRENT_UPDATE,
+  inventory_operations_transfer_kind_key: STOCK_CONCURRENT_UPDATE,
+  inventories_org_variant_warehouse_key: STOCK_CONCURRENT_UPDATE,
+  inventory_movements_kardex_key: STOCK_CONCURRENT_UPDATE,
+  inventory_movements_adjustment_variant_key: STOCK_CONCURRENT_UPDATE,
+  inventory_movements_transfer_variant_type_key: STOCK_CONCURRENT_UPDATE,
+  stock_adjustments_org_folio_key: STOCK_CONCURRENT_UPDATE,
+  stock_transfers_org_folio_key: STOCK_CONCURRENT_UPDATE,
+  stock_adjustment_items_adjustment_variant_key: REPEATED_VARIANTS,
+  stock_transfer_items_transfer_variant_key: REPEATED_VARIANTS,
+  inventories_org_warehouse_fkey: INVALID_WAREHOUSE,
+  stock_adjustments_org_warehouse_fkey: INVALID_WAREHOUSE,
+  stock_transfers_org_source_fkey: INVALID_WAREHOUSE,
+  stock_transfers_org_destination_fkey: INVALID_WAREHOUSE,
+  inventories_org_variant_fkey: INVALID_VARIANT,
+  stock_adjustment_items_org_variant_fkey: INVALID_VARIANT,
+  stock_transfer_items_org_variant_fkey: INVALID_VARIANT,
 };
 
 /**

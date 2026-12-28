@@ -42,9 +42,12 @@ export function configureApp(app: INestApplication): INestApplication {
       'Content-Type',
       'Authorization',
       'X-Cobros-Client',
+      // Aplicar, enviar y recibir del inventario (idempotencia).
+      'Idempotency-Key',
     ],
-    // El front lee Retry-After de los 429 para decir cuánto esperar.
-    exposedHeaders: ['Retry-After'],
+    // El front lee Retry-After de los 429 para decir cuánto esperar, e
+    // Idempotent-Replayed para saber si un comando de inventario se repitió.
+    exposedHeaders: ['Retry-After', 'Idempotent-Replayed'],
   });
 
   app.setGlobalPrefix(API_PREFIX);

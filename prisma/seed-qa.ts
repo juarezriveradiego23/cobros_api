@@ -75,6 +75,9 @@ async function main(): Promise<void> {
     console.log(
       `  catálogo: ${summary.catalog.created} creados, ${summary.catalog.existing} ya existían`,
     );
+    console.log(
+      `  inventario: ${summary.inventory.stocked.length} con existencia, ${summary.inventory.skipped.length} saltadas`,
+    );
     for (const user of summary.users) {
       console.log(`Usuario ${user.username}: ${OUTCOMES[user.outcome]}`);
     }

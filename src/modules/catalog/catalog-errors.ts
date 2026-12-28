@@ -122,6 +122,20 @@ export const storageUnavailable = (): HttpException =>
     { errorCode: 'storage_unavailable' },
   );
 
+/** Cambio de unidad de un producto con movimientos de inventario (design §5.9 del inventario). */
+export const unitChangeBlocked = () =>
+  new ConflictException(
+    'No se puede cambiar la unidad: el producto ya tiene movimientos de inventario',
+    { errorCode: 'unit_change_blocked' },
+  );
+
+/** Bajar la precisión de una unidad usada en movimientos de inventario. */
+export const unitInUse = () =>
+  new ConflictException(
+    'No se puede reducir la precisión: hay productos con esta unidad que ya tienen movimientos de inventario',
+    { errorCode: 'unit_in_use' },
+  );
+
 /** `errorCode` de un `HttpException`, si lo trae (propiedad o cuerpo). */
 export function errorCodeOf(error: HttpException): string | undefined {
   if (error.errorCode) {

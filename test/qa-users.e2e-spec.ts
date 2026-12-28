@@ -8,13 +8,20 @@ import {
   QA_USERS,
   seedQaUsers,
 } from '../src/database/seed/qa-users.js';
+import { DEMO_B_INVENTORY } from '../src/database/seed/inventory-seed.js';
 import {
   DEMO_ORGANIZATION,
   EXTRA_ORGANIZATION,
+  seed,
 } from '../src/database/seed/seed.js';
 import { createTestApp } from './support/app.js';
 import { loginNative, postLogin } from './support/auth.js';
-import { createTestPrisma, TEST_ADMIN_PIN } from './support/fixtures.js';
+import {
+  createTestPrisma,
+  TEST_ADMIN_PIN,
+  uniqueSuffix,
+} from './support/fixtures.js';
+import { expectReconciled } from './support/inventory.js';
 
 /** Los mismos valores que .env.example (QA_*_PIN). */
 const PINS: QaPins = {
@@ -192,5 +199,66 @@ describe('Usuarios QA de demo-b (e2e)', () => {
       'seedQaUsers nunca toca la organización demo',
     );
     expect(await demoState()).toEqual(before);
+  });
+
+  /** Conteos y `max(updated_at)` del inventario de una organización. */
+  const inventoryState = async (organizationId: string) => {
+    const where = { organizationId };
+    const [movements, adjustments, inventories, latest] = await Promise.all([
+      prisma.inventoryMovement.count({ where }),
+      prisma.stockAdjustment.count({ where }),
+      prisma.inventory.count({ where }),
+      prisma.inventory.aggregate({ where, _max: { updatedAt: true } }),
+    ]);
+    return {
+      movements,
+      adjustments,
+      inventories,
+      maxUpdatedAt: latest._max.updatedAt?.toISOString() ?? null,
+    };
+  };
+
+  it('existencias de ejemplo: idempotentes en dos corridas, DEMOB-SEM-1K a 72.0000 y conciliación vacía (§12.2)', async () => {
+    const code = `qa-${uniqueSuffix()}`;
+    const first = await run(PINS, code);
+    expect(first.inventory).toEqual({
+      stocked: DEMO_B_INVENTORY.map((line) => line.sku),
+      skipped: [],
+    });
+    const organizationId = first.organization.organizationId;
+    const before = await inventoryState(organizationId);
+    expect(before).toMatchObject({
+      movements: DEMO_B_INVENTORY.length,
+      adjustments: 1,
+      inventories: DEMO_B_INVENTORY.length,
+    });
+    const seeds = await prisma.inventory.findFirstOrThrow({
+      where: { organizationId, variant: { sku: 'DEMOB-SEM-1K' } },
+    });
+    expect([seeds.onHand.toFixed(0), seeds.averageCost?.toFixed(4)]).toEqual([
+      '15',
+      '72.0000',
+    ]);
+
+    const second = await run(PINS, code);
+    expect(second.inventory).toEqual({
+      stocked: [],
+      skipped: DEMO_B_INVENTORY.map((line) => line.sku),
+    });
+    expect(await inventoryState(organizationId)).toEqual(before);
+    await expectReconciled(prisma, organizationId);
+  });
+
+  it('seed() con extraOrganization y después seedQaUsers sobre demo-b: un solo ajuste de existencia inicial', async () => {
+    await seed(prisma, { adminPin: TEST_ADMIN_PIN, extraOrganization: true });
+    const summary = await run();
+    expect(summary.inventory.stocked).toEqual([]);
+    const organizationId = summary.organization.organizationId;
+    expect(
+      await prisma.stockAdjustment.count({
+        where: { organizationId, reason: 'initial_stock' },
+      }),
+    ).toBe(1);
+    await expectReconciled(prisma, organizationId);
   });
 });

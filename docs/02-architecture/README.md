@@ -21,6 +21,9 @@ Por ahora todo corre en local: PostgreSQL, Redis y MinIO en Docker, la API en el
   cookie web y CSRF, orígenes permitidos, limitación de una pestaña y nota offline.
 - [Almacenamiento de imágenes](almacenamiento.md): `@nestjs/storage` con `S3Disk`, MinIO (fork y por qué),
   proxy autenticado de imágenes, claves, aislamiento, CORS y preparación offline del catálogo.
+- [Inventario](inventario.md): libro inmutable y saldo materializado, contrato de `InventoryLedgerService` y
+  sus usos futuros, orden de bloqueos y política de interbloqueo, idempotencia en la misma transacción,
+  conciliación y preparación offline.
 
 ## Estructura del código
 
@@ -35,13 +38,16 @@ src/
   redis/             cliente ioredis compartido (token REDIS_CLIENT)
   queues/            conexión de BullMQ (sin colas todavía)
   storage/           disco de imágenes (S3Disk) para StorageModule
-  modules/           módulos de negocio: auth, authz, users, roles, branches, audit, health, catalog
-                     (catalog/domain: reglas puras de IVA, dinero, EAN-13, búsqueda y categorías)
+  modules/           módulos de negocio: auth, authz, users, roles, branches, audit, health, catalog,
+                     inventory
+                     (catalog/domain: reglas puras de IVA, dinero, EAN-13, búsqueda y categorías;
+                     inventory/domain: cantidades, costo promedio, motivos de ajuste, hash y folios)
   generated/prisma/  cliente Prisma generado (no se versiona)
 prisma/
-  schema.prisma      esquema (organizaciones, usuarios, roles, auditoría, catálogo)
+  schema.prisma      esquema (organizaciones, usuarios, roles, auditoría, catálogo, inventario)
   seed.ts            entrada de npm run db:seed
   seed-qa.ts         entrada de npm run db:seed:qa (usuarios de prueba de demo-b)
+  reconcile-inventory.ts  entrada de npm run inventory:reconcile (conciliación del inventario)
   migrations/        migraciones SQL
 test/                pruebas e2e
 ```
