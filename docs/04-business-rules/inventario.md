@@ -103,6 +103,10 @@ Valores: 1 × 10.5714 = **10.57**; 6 × 10.5714 = 63.4284 → **63.43**; 12.500 
 - **Estados**: `draft → applied` y `draft → cancelled`. Solo un borrador se edita, aplica o cancela; cualquier
   otra transición da 409 `invalid_document_state`. No hay borrado. Al editar, las partidas se reemplazan
   completas.
+- **Costo al editar sin `inventory.read_costs`**: quien no ve costos no puede mandarlos (403), así que al editar
+  un borrador cada partida conserva el costo que ya tenía su variante, aunque lo haya capturado otro usuario. Si
+  el motivo o la dirección nuevos no admiten costo (merma, daño, caducidad, corrección de salida), el costo se
+  descarta.
 - Folio `AJ-000001` consecutivo por organización. De 1 a 200 partidas, sin variantes repetidas. Se aceptan
   variantes y productos inactivos.
 - **Conteo**: al aplicar se toma la existencia con la fila bloqueada como esperada; diferencia = contada −

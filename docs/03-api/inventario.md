@@ -39,7 +39,11 @@ Las claves de costo solo aparecen si el usuario tiene `inventory.read_costs`; si
 `null`): `averageCost`, `stockValue`, `unitCost`, `appliedUnitCost`, `averageCostAfter`, `sentUnitCost`,
 `shortageValue`, `shortageValueTotal`. Aplica a existencias, buscador, kardex, ajustes, transferencias y
 `OperationResult` (también en una repetición). Un cuerpo con `unitCost` sin ese permiso responde 403
-`permission_denied` y no guarda nada.
+`permission_denied` y no guarda nada, en el alta y en la edición. Al editar un ajuste sin ese permiso
+(`PUT /inventory/adjustments/:id`), cada partida sin `unitCost` conserva el costo que ya tenía la partida de la
+misma variante, si el motivo y la dirección nuevos lo admiten; si no lo admiten, se descarta. Los motivos se
+revisan con ese costo (un `initial_stock` con costo previo se guarda; una variante nueva sin costo sigue dando 400
+`validation_failed`). El alta no tiene costo previo que conservar.
 
 ### Fechas de los listados
 
@@ -130,7 +134,9 @@ unitCost").
 código de barras (prefijo, sin mayúsculas). `%` y `_` se buscan como texto. Orden de existencias:
 producto, variante, código del almacén; del buscador: producto y variante. Bajo mínimo = mínimo no nulo y
 `existencia − reservado < mínimo` (estricto). El buscador devuelve también las variantes sin fila de saldo en el
-almacén, con existencia 0. El kardex se ordena por `sequence` (estable para paginar).
+almacén, con existencia 0. El kardex se ordena por `sequence` (estable para paginar). Renglones, `total` y
+`balance` salen de una sola instantánea (`REPEATABLE READ`): sin filtros, el `onHandAfter` del renglón más
+reciente coincide con `balance.onHand` aunque otra operación escriba al mismo tiempo.
 
 ## Tipos de respuesta
 
