@@ -98,6 +98,44 @@ export function adjustmentItemProblem(
   return null;
 }
 
+/** ¿La partida admite `unitCost` con ese motivo y dirección? */
+export function admitsUnitCost(
+  reason: AdjustmentReason,
+  direction: unknown,
+): boolean {
+  if (RULES[reason].forbidden.includes('unitCost')) {
+    return false;
+  }
+  return !(reason === 'correction' && direction === 'outbound');
+}
+
+/**
+ * Edición de un borrador por quien no tiene `inventory.read_costs` (NIT-1):
+ * esa persona no ve el costo y no puede mandarlo, así que una partida sin
+ * `unitCost` conserva el costo que ya tenía la partida de la misma variante
+ * (`previous`, por id en minúsculas). Si el motivo o la dirección nuevos ya
+ * no admiten costo, se descarta.
+ */
+export function keepPreviousCosts<
+  T extends AdjustmentItemFields & { variantId: string },
+>(
+  reason: AdjustmentReason,
+  items: readonly T[],
+  previous: ReadonlyMap<string, string>,
+): T[] {
+  return items.map((item) => {
+    const cost = previous.get(item.variantId.toLowerCase());
+    if (
+      cost === undefined ||
+      present(item, 'unitCost') ||
+      !admitsUnitCost(reason, item.direction)
+    ) {
+      return item;
+    }
+    return { ...item, unitCost: cost };
+  });
+}
+
 /**
  * Dirección y tipo de movimiento de una partida que no es de conteo:
  * merma, daño y caducidad salen; la existencia inicial entra; la corrección
