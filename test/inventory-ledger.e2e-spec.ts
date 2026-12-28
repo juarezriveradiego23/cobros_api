@@ -520,7 +520,11 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
       const saleId = await insertSale();
       await setAllowNegative(true);
       try {
-        const sold = await recordSale(saleId, [saleLine(variant.id, '2')], true);
+        const sold = await recordSale(
+          saleId,
+          [saleLine(variant.id, '2')],
+          true,
+        );
         expect(sold.movements[0].unitCost).toBeNull();
         expect(sold.balances[0].onHand.toFixed(3)).toBe('-2.000');
         expect(sold.balances[0].averageCost).toBeNull();
@@ -599,7 +603,10 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
       } finally {
         await setAllowNegative(false);
       }
-      const { balances } = await recordInitial(await adjustment(1), soldOnly.id);
+      const { balances } = await recordInitial(
+        await adjustment(1),
+        soldOnly.id,
+      );
       expect(balances[0].onHand.toFixed(3)).toBe('3.000');
       expect(balances[0].averageCost?.toFixed(4)).toBe('12.0000');
 

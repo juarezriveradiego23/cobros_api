@@ -112,7 +112,9 @@ describe('PermissionsGuard', () => {
       ['cash.open', 'reports.cash'],
     ] as Permission[][]) {
       expect(
-        guard.canActivate(contextFor(TestController, 'anyOf', user(permissions))),
+        guard.canActivate(
+          contextFor(TestController, 'anyOf', user(permissions)),
+        ),
       ).toBe(true);
     }
     const context = contextFor(

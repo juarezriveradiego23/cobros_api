@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, type PrismaClient } from '../../src/generated/prisma/client.js';
+import {
+  Prisma,
+  type PrismaClient,
+} from '../../src/generated/prisma/client.js';
 import { createUser, uniqueSuffix, type TestOrganization } from './fixtures.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
@@ -9,6 +12,7 @@ const bareSessions = new Map<
   string,
   { id: string; cashRegisterId: string; cashierId: string }
 >();
+
 let bareFolio = 0;
 
 /**
