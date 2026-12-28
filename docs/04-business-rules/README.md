@@ -12,3 +12,6 @@ Reglas que la API aplica y que el front y los módulos siguientes deben respetar
   organización.
 - [Catálogo](catalogo.md): variantes y atributos, SKU, códigos de barras y EAN-13 interno, unidades,
   categorías y límites.
+- [Inventario](inventario.md): libro y saldo, precisión por unidad, costo promedio ponderado y redondeo,
+  negativos, reservas, almacenes, ajustes y conteo, transferencias y faltantes, mínimos, unidad bloqueada y
+  lotes deshabilitados.
