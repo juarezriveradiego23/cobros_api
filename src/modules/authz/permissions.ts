@@ -28,6 +28,21 @@ export const PERMISSIONS = {
   // `inventory.costs.read` no cabe: permissions_code_check admite un solo punto.
   INVENTORY_READ_COSTS: 'inventory.read_costs',
   WAREHOUSES_MANAGE: 'warehouses.manage',
+  SALES_CREATE: 'sales.create',
+  SALES_READ: 'sales.read',
+  SALES_READ_ALL: 'sales.read_all',
+  SALES_CANCEL: 'sales.cancel',
+  // `sales.discount.authorize` no cabe: permissions_code_check admite un solo punto.
+  SALES_AUTHORIZE_DISCOUNT: 'sales.authorize_discount',
+  PAYMENTS_VERIFY: 'payments.verify',
+  CASH_OPEN: 'cash.open',
+  CASH_CLOSE: 'cash.close',
+  CASH_MOVEMENTS: 'cash.movements',
+  CASH_CLOSE_ANY: 'cash.close_any',
+  REPORTS_CASH: 'reports.cash',
+  CASH_REGISTERS_MANAGE: 'cash_registers.manage',
+  // `settings.ticket` no sigue `<dominio>.<acción>`.
+  TICKET_SETTINGS_MANAGE: 'ticket_settings.manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -62,6 +77,19 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
     'Crear, editar, enviar, recibir y cancelar transferencias',
   'inventory.read_costs': 'Ver y capturar costos de inventario',
   'warehouses.manage': 'Dar de alta, editar, desactivar y reactivar almacenes',
+  'sales.create': 'Vender en su sesión de caja',
+  'sales.read': 'Ver sus ventas y tickets',
+  'sales.read_all': 'Ver todas las ventas de la organización',
+  'sales.cancel': 'Cancelar ventas o autorizarlo con su PIN',
+  'sales.authorize_discount': 'Descontar sin límite o autorizarlo con su PIN',
+  'payments.verify': 'Verificar o rechazar transferencias',
+  'cash.open': 'Abrir una sesión de caja',
+  'cash.close': 'Cerrar su sesión y ver su corte',
+  'cash.movements': 'Entradas y retiros en su sesión',
+  'cash.close_any': 'Cerrar la sesión de otro cajero',
+  'reports.cash': 'Ver sesiones y cortes de todas las cajas',
+  'cash_registers.manage': 'Administrar cajas',
+  'ticket_settings.manage': 'Editar los datos del ticket',
 };
 
 /** Roles que el seed crea en cada organización (`is_system = true`). */
@@ -90,9 +118,11 @@ export type SystemRoleCode = keyof typeof SYSTEM_ROLES;
 export const ADMIN_ROLE_CODE: SystemRoleCode = 'admin';
 
 /**
- * Permisos de cada rol de sistema. El Gerente tiene todo el catálogo y todo
- * el inventario pero no `roles.manage` (no administra a los administradores).
- * El Cajero solo consulta el catálogo y las existencias. El Almacenista además
+ * Permisos de cada rol de sistema. El Gerente tiene todo el catálogo, todo
+ * el inventario y ventas y caja salvo administrar cajas y los datos del
+ * ticket, pero no `roles.manage` (no administra a los administradores). El
+ * Cajero consulta el catálogo y las existencias, vende en su sesión, ve sus
+ * ventas y abre, cierra y mueve efectivo en su caja. El Almacenista además
  * da de alta y edita productos (sin precios, perfil de IVA ni
  * desactivaciones) y opera el inventario (ajustes, transferencias y costos),
  * sin administrar almacenes. Cajero y Almacenista son subconjuntos del
@@ -122,8 +152,27 @@ export const ROLE_MATRIX: Record<SystemRoleCode, readonly Permission[]> = {
     PERMISSIONS.INVENTORY_TRANSFER,
     PERMISSIONS.INVENTORY_READ_COSTS,
     PERMISSIONS.WAREHOUSES_MANAGE,
+    PERMISSIONS.SALES_CREATE,
+    PERMISSIONS.SALES_READ,
+    PERMISSIONS.SALES_READ_ALL,
+    PERMISSIONS.SALES_CANCEL,
+    PERMISSIONS.SALES_AUTHORIZE_DISCOUNT,
+    PERMISSIONS.PAYMENTS_VERIFY,
+    PERMISSIONS.CASH_OPEN,
+    PERMISSIONS.CASH_CLOSE,
+    PERMISSIONS.CASH_MOVEMENTS,
+    PERMISSIONS.CASH_CLOSE_ANY,
+    PERMISSIONS.REPORTS_CASH,
   ],
-  cashier: [PERMISSIONS.PRODUCTS_READ, PERMISSIONS.INVENTORY_READ],
+  cashier: [
+    PERMISSIONS.PRODUCTS_READ,
+    PERMISSIONS.INVENTORY_READ,
+    PERMISSIONS.SALES_CREATE,
+    PERMISSIONS.SALES_READ,
+    PERMISSIONS.CASH_OPEN,
+    PERMISSIONS.CASH_CLOSE,
+    PERMISSIONS.CASH_MOVEMENTS,
+  ],
   warehouse_keeper: [
     PERMISSIONS.PRODUCTS_READ,
     PERMISSIONS.PRODUCTS_CREATE,

@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { AuthUser } from '../auth/auth-user.js';
-import { AnyAuthenticated, Public, RequirePermissions } from './decorators.js';
+import {
+  AnyAuthenticated,
+  Public,
+  RequireAnyPermission,
+  RequirePermissions,
+} from './decorators.js';
 import { PermissionsGuard } from './permissions.guard.js';
 import type { Permission } from './permissions.js';
 
@@ -22,6 +27,9 @@ class TestController {
 
   @RequirePermissions('users.read', 'users.create')
   create() {}
+
+  @RequireAnyPermission('cash.open', 'reports.cash')
+  anyOf() {}
 
   undeclared() {}
 }
@@ -87,6 +95,31 @@ describe('PermissionsGuard', () => {
 
   it('exige todos los permisos (AND): 403 permission_denied', () => {
     const context = contextFor(TestController, 'create', user(['users.read']));
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+    try {
+      guard.canActivate(context);
+    } catch (e) {
+      expect((e as ForbiddenException).getResponse()).toMatchObject({
+        errorCode: 'permission_denied',
+      });
+    }
+  });
+
+  it('con @RequireAnyPermission basta alguno (OR); sin ninguno 403 permission_denied', () => {
+    for (const permissions of [
+      ['cash.open'],
+      ['reports.cash'],
+      ['cash.open', 'reports.cash'],
+    ] as Permission[][]) {
+      expect(
+        guard.canActivate(contextFor(TestController, 'anyOf', user(permissions))),
+      ).toBe(true);
+    }
+    const context = contextFor(
+      TestController,
+      'anyOf',
+      user(['users.read', 'cash.close']),
+    );
     expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
     try {
       guard.canActivate(context);
