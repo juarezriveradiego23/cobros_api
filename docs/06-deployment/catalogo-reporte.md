@@ -140,7 +140,9 @@ b71c3de feat: pantallas del catálogo, rutas protegidas y menú
 - Sin miniaturas en el servidor: las filas de la lista (48 px) y las miniaturas del detalle descargan la imagen original (hasta 5 MB en web y escritorio, donde `image_picker` no la reduce). Con `autoDispose`, en Linux y Windows una fila que vuelve a la vista la pide otra vez, porque Dio no usa la caché HTTP.
 - La evidencia en vivo (curl) no ejercita desactivar/reactivar un producto ni leer desde `demo-b` una imagen real de `demo` (`demo` no tiene imágenes; el 404 se probó con el producto de `demo` y una imagen de `demo-b`). Los dos casos están cubiertos solo por e2e: `test/catalog-products.e2e-spec.ts` ("desactivar y reactivar el producto") y `test/catalog-tenancy.e2e-spec.ts` ("404 al subir, ver, ordenar, marcar y quitar imágenes de A").
 - `db:seed:qa` se niega solo con `NODE_ENV=production`; contra otra base crearía `demo-b` y usuarios con los PIN de `.env.example`. Está documentado en `docs/05-testing/README.md` que se corre solo contra la base de desarrollo local.
-- Cambiar la unidad de un producto se permite mientras no haya inventario ni ventas; esa fase lo restringirá.
+- Cambiar la unidad de un producto: resuelto en la fase de inventario. Con movimientos de inventario la API responde
+  409 `unit_change_blocked` (y bajar la precisión de una unidad usada, 409 `unit_in_use`); ver
+  [reglas de inventario](../04-business-rules/inventario.md#unidad-bloqueada) y el reporte del inventario.
 - `mobile_scanner` en web descarga ZXing de unpkg en tiempo de ejecución.
 - Prisma 7.10.1 (`@prisma/adapter-pg`) imprime `DeprecationWarning: Calling client.query() when the client is already executing a query` al resolver `include` anidados dentro de `$transaction`; no afecta resultados y depende de una versión futura de la dependencia.
 - Las respuestas 400 del `ValidationPipe` global no traen `statusCode` en el cuerpo (también en `/auth/login`, de la fase anterior).
