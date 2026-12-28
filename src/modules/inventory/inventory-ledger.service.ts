@@ -5,6 +5,7 @@ import {
 } from '../../generated/prisma/client.js';
 import {
   planInbound,
+  planInboundWithoutCost,
   planOutbound,
   planRelease,
   planReserve,
@@ -32,7 +33,8 @@ export type InboundMovementType =
   | 'adjustment_in'
   | 'transfer_in'
   | 'sale_return'
-  | 'purchase_receipt';
+  | 'purchase_receipt'
+  | 'sale_cancellation';
 export type OutboundMovementType =
   'adjustment_out' | 'transfer_out' | 'sale' | 'supplier_return';
 
@@ -50,7 +52,11 @@ export type LedgerLine =
       variantId: string;
       warehouseId: string;
       quantity: Decimal;
-      unitCost?: Decimal;
+      /**
+       * Ausente: usa el promedio vigente. `null` (sin costo, el promedio no
+       * cambia) solo con `sale_cancellation`; con otro tipo es un bug (Error).
+       */
+      unitCost?: Decimal | null;
       line?: number;
     }
   | {
@@ -62,10 +68,15 @@ export type LedgerLine =
       line?: number;
     };
 
-/** Exactamente uno para los tipos de ajuste o transferencia; ninguno para los reservados (CHECK). */
+/**
+ * Exactamente uno: `adjustmentId` para los tipos de ajuste, `transferId` para
+ * los de transferencia, `saleId` para `sale` y `sale_cancellation`; ninguno
+ * para los reservados (CHECK `inventory_movements_source_check`).
+ */
 export interface MovementSource {
   adjustmentId?: string;
   transferId?: string;
+  saleId?: string;
 }
 
 export interface RecordMovementsInput {
@@ -75,7 +86,10 @@ export interface RecordMovementsInput {
   lines: readonly LedgerLine[];
   /** 'on_hand' (por defecto): salida ≤ existencia. 'available': salida ≤ existencia − reservado. */
   limit?: 'on_hand' | 'available';
-  /** Solo el POS futuro. Se respeta si además organizations.allow_negative_stock. */
+  /**
+   * Solo la venta del POS. Se respeta con `limit: 'on_hand'` y si además
+   * organizations.allow_negative_stock.
+   */
   allowNegative?: boolean;
   /** Almacenes que además deben estar activos (el destino al enviar una transferencia). */
   alsoRequireActive?: readonly string[];
@@ -127,6 +141,10 @@ const TRANSFER_TYPES: ReadonlySet<InventoryMovementType> = new Set([
   'transfer_in',
   'transfer_out',
 ]);
+const SALE_TYPES: ReadonlySet<InventoryMovementType> = new Set([
+  'sale',
+  'sale_cancellation',
+]);
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -145,11 +163,14 @@ function assertQuantity(quantity: Decimal): void {
 function assertSource(type: InventoryMovementType, source: MovementSource) {
   const hasAdjustment = source.adjustmentId !== undefined;
   const hasTransfer = source.transferId !== undefined;
+  const hasSale = source.saleId !== undefined;
   const ok = ADJUSTMENT_TYPES.has(type)
-    ? hasAdjustment && !hasTransfer
+    ? hasAdjustment && !hasTransfer && !hasSale
     : TRANSFER_TYPES.has(type)
-      ? hasTransfer && !hasAdjustment
-      : !hasAdjustment && !hasTransfer;
+      ? hasTransfer && !hasAdjustment && !hasSale
+      : SALE_TYPES.has(type)
+        ? hasSale && !hasAdjustment && !hasTransfer
+        : !hasAdjustment && !hasTransfer && !hasSale;
   if (!ok) {
     throw new Error(
       `InventoryLedgerService: source incoherente con el tipo ${type}`,
@@ -363,6 +384,15 @@ export class InventoryLedgerService {
     for (const line of lines) {
       assertQuantity(line.quantity);
       assertSource(line.type, input.source);
+      if (
+        line.direction === 'inbound' &&
+        line.unitCost === null &&
+        line.type !== 'sale_cancellation'
+      ) {
+        throw new Error(
+          `InventoryLedgerService: unitCost null solo con sale_cancellation (${line.type})`,
+        );
+      }
     }
 
     const locked = await this.lock(
@@ -416,10 +446,17 @@ export class InventoryLedgerService {
       let onHandAfter: Decimal;
       let averageCostAfter: Decimal | null;
       if (line.direction === 'inbound') {
-        if (line.type === 'initial_stock' && current.lastMovementSeq !== 0) {
+        if (
+          line.type === 'initial_stock' &&
+          current.lastMovementSeq !== 0 &&
+          (await this.hasNonSaleMovements(tx, input.organizationId, line))
+        ) {
           throw initialStockExists(line.line, stock.sku);
         }
-        const plan = planInbound(current, line.quantity, line.unitCost ?? null);
+        const plan =
+          line.type === 'sale_cancellation' && line.unitCost == null
+            ? planInboundWithoutCost(current, line.quantity)
+            : planInbound(current, line.quantity, line.unitCost ?? null);
         if ('problem' in plan) {
           throw unitCostRequired(line.line, stock.sku);
         }
@@ -462,6 +499,7 @@ export class InventoryLedgerService {
         averageCostAfter,
         adjustmentId: input.source.adjustmentId ?? null,
         transferId: input.source.transferId ?? null,
+        saleId: input.source.saleId ?? null,
         createdById: input.actorId,
       });
     }
@@ -497,6 +535,27 @@ export class InventoryLedgerService {
       balances.push(toBalance(updated));
     }
     return { movements, balances };
+  }
+
+  /**
+   * Existencia inicial tras vender (RF-53): un saldo con movimientos admite
+   * `initial_stock` si todos son de ventas (`sale`, `sale_cancellation`).
+   * Corre con el saldo ya bloqueado (design §12.1).
+   */
+  private async hasNonSaleMovements(
+    tx: Tx,
+    organizationId: string,
+    key: { variantId: string; warehouseId: string },
+  ): Promise<boolean> {
+    const [row] = await tx.$queryRaw<{ exists: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM inventory_movements
+        WHERE organization_id = ${organizationId}::uuid
+          AND variant_id = ${key.variantId}::uuid
+          AND warehouse_id = ${key.warehouseId}::uuid
+          AND type NOT IN ('sale', 'sale_cancellation')
+      ) AS "exists"`;
+    return row.exists;
   }
 
   /** Reserva (design §5.4): sin movimiento; mueve `updated_at`. */

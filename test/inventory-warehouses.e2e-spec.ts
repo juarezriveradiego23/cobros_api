@@ -510,6 +510,32 @@ describe('Inventario: almacenes (e2e)', () => {
       await post(`/warehouses/${source.id}/deactivate`).expect(200);
       await post(`/warehouses/${dest.id}/deactivate`).expect(200);
     });
+    it('con una caja activa → 409 warehouse_in_use; con la caja inactiva se desactiva (§8.1)', async () => {
+      const w = await createWarehouse(server, token, org.branchId, code('cj'));
+      const register = await prisma.cashRegister.create({
+        data: {
+          organizationId: org.id,
+          code: code('caja').toLowerCase().slice(0, 16),
+          name: 'Caja 1',
+          branchId: org.branchId,
+          warehouseId: w.id,
+        },
+        select: { id: true },
+      });
+      const res = await post(`/warehouses/${w.id}/deactivate`).expect(409);
+      expect(res.body).toMatchObject({
+        errorCode: 'warehouse_in_use',
+        message:
+          'Una caja activa usa este almacén; cámbiale el almacén o desactívala primero',
+      });
+      expect(await countAudit(prisma, 'warehouses.deactivated', w.id)).toBe(0);
+      await prisma.cashRegister.update({
+        where: { id: register.id },
+        data: { isActive: false, deactivatedAt: new Date() },
+      });
+      const ok = await post(`/warehouses/${w.id}/deactivate`).expect(200);
+      expect(ok.body.isActive).toBe(false);
+    });
 
     it('reactivar con la sucursal inactiva → 400 invalid_branch', async () => {
       const branch = await prisma.branch.create({

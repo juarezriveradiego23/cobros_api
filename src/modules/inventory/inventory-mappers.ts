@@ -178,6 +178,7 @@ export function toStockEntry(
     available: formatQuantity(available, precision),
     minimum: quantityOrNull(minimum, precision),
     belowMinimum: minimum !== null && available.lessThan(minimum),
+    isNegative: onHand.lessThan(0),
     updatedAt: iso(balance?.updatedAt ?? null),
     ...(showCosts
       ? {
@@ -492,6 +493,7 @@ export interface KardexRow extends MovementRow {
   createdAt: Date;
   adjustment: { id: string; folio: string } | null;
   transfer: { id: string; folio: string } | null;
+  sale: { id: string; folio: string } | null;
   createdBy: { id: string; username: string } | null;
 }
 
@@ -504,7 +506,9 @@ export function toKardexEntry(
     ? { type: 'adjustment', id: row.adjustment.id, folio: row.adjustment.folio }
     : row.transfer
       ? { type: 'transfer', id: row.transfer.id, folio: row.transfer.folio }
-      : null;
+      : row.sale
+        ? { type: 'sale', id: row.sale.id, folio: row.sale.folio }
+        : null;
   return {
     id: row.id,
     sequence: row.sequence,

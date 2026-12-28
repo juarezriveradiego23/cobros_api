@@ -82,6 +82,7 @@ export class StockService {
       search: query.search,
       belowMinimum: query.belowMinimum,
       nonZero: query.nonZero,
+      negative: query.negative,
       page: query.page,
       pageSize: query.pageSize,
     });
@@ -242,6 +243,7 @@ export class StockService {
             createdBy: ACTOR_SELECT,
             adjustment: { select: { id: true, folio: true } },
             transfer: { select: { id: true, folio: true } },
+            sale: { select: { id: true, folio: true } },
           },
           orderBy: { sequence: query.order },
           skip: (query.page - 1) * query.pageSize,

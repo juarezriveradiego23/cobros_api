@@ -76,10 +76,26 @@ export function planInbound(
   return { unitCost: capturedCost, onHandAfter, averageCostAfter };
 }
 
+/**
+ * Entrada sin costo que no exige promedio (solo `sale_cancellation` de una
+ * venta que salió sin costo, design §12.1): el movimiento queda sin costo y
+ * el promedio no cambia (puede seguir en `null`).
+ */
+export function planInboundWithoutCost(
+  balance: CostBalance,
+  quantity: Decimal,
+): { unitCost: null; onHandAfter: Decimal; averageCostAfter: Decimal | null } {
+  return {
+    unitCost: null,
+    onHandAfter: balance.onHand.plus(quantity),
+    averageCostAfter: balance.averageCost,
+  };
+}
+
 export interface OutboundOptions {
   /** 'on_hand': salida ≤ existencia. 'available': salida ≤ existencia − reservado. */
   limit: 'on_hand' | 'available';
-  /** El llamador pide permitir negativos (solo el POS futuro). */
+  /** El llamador pide permitir negativos (solo la venta del POS). */
   allowNegative: boolean;
   /** `organizations.allow_negative_stock`. */
   organizationAllowsNegative: boolean;

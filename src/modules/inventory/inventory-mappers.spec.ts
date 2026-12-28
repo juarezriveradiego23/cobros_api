@@ -372,6 +372,7 @@ describe('inventory-mappers', () => {
         available: '0.000',
         minimum: null,
         belowMinimum: false,
+        isNegative: false,
         updatedAt: null,
         averageCost: null,
         stockValue: '0.00',
@@ -399,6 +400,20 @@ describe('inventory-mappers', () => {
       noCostKeys(hidden);
     });
 
+    it('isNegative solo con existencia < 0 (§12.3)', () => {
+      expect(
+        toStockEntry(warehouse, { ...balance, onHand: d('-2') }, 0, true),
+      ).toMatchObject({
+        onHand: '-2',
+        isNegative: true,
+        stockValue: '-23.00',
+      });
+      expect(toStockEntry(warehouse, balance, 0, false).isNegative).toBe(false);
+      expect(
+        toStockEntry(warehouse, { ...balance, onHand: d('0') }, 0, false)
+          .isNegative,
+      ).toBe(false);
+    });
     it('el minimum de una existencia con precisión 0 sale "1.5" (§9.4)', () => {
       const row = toStockRow(
         {
@@ -424,6 +439,7 @@ describe('inventory-mappers', () => {
         createdAt: NOW,
         adjustment: null,
         transfer: { id: 't1', folio: 'TR-000001' },
+        sale: null,
         createdBy: { id: 'u1', username: 'admin' },
       };
       const entry = toKardexEntry(base, 3, false);
@@ -438,6 +454,31 @@ describe('inventory-mappers', () => {
       expect(toKardexEntry(base, 3, true)).toMatchObject({
         unitCost: '92.0000',
         averageCostAfter: '84.0000',
+      });
+    });
+    it("kardex: movimiento de venta con documento { type: 'sale', id, folio }", () => {
+      const entry = toKardexEntry(
+        {
+          ...movement({ quantity: d('-2'), onHandAfter: d('-2') }),
+          type: 'sale',
+          unitCost: null,
+          averageCostAfter: null,
+          createdAt: NOW,
+          adjustment: null,
+          transfer: null,
+          sale: { id: 's1', folio: 'MATRIZ-000001' },
+          createdBy: null,
+        },
+        0,
+        true,
+      );
+      expect(entry).toMatchObject({
+        type: 'sale',
+        direction: 'outbound',
+        onHandAfter: '-2',
+        document: { type: 'sale', id: 's1', folio: 'MATRIZ-000001' },
+        unitCost: null,
+        averageCostAfter: null,
       });
     });
   });

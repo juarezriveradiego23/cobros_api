@@ -20,6 +20,7 @@ import {
   type TestOrganization,
 } from './support/fixtures.js';
 import { expectReconciled, onHand } from './support/inventory.js';
+import { insertBareSale } from './support/sales.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 
@@ -441,6 +442,177 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
         where: { organizationId: org.id, variantId: variant.id },
       }),
     ).toBe(1);
+  });
+
+  describe('ventas (design §12.1)', () => {
+    const insertSale = () => insertBareSale(prisma, org, warehouseId);
+    const recordSale = (
+      saleId: string,
+      lines: LedgerLine[],
+      allowNegative = false,
+    ) =>
+      prisma.$transaction((tx) =>
+        ledger.record(tx, {
+          organizationId: org.id,
+          actorId: null,
+          source: { saleId },
+          lines,
+          allowNegative,
+        }),
+      );
+    const saleLine = (variantId: string, quantity: string): LedgerLine => ({
+      direction: 'outbound',
+      type: 'sale',
+      variantId,
+      warehouseId,
+      quantity: d(quantity),
+    });
+    const cancellation = (
+      variantId: string,
+      quantity: string,
+      unitCost: string | null,
+    ): LedgerLine => ({
+      direction: 'inbound',
+      type: 'sale_cancellation',
+      variantId,
+      warehouseId,
+      quantity: d(quantity),
+      unitCost: unitCost === null ? null : d(unitCost),
+    });
+    async function setAllowNegative(value: boolean) {
+      await prisma.organization.update({
+        where: { id: org.id },
+        data: { allowNegativeStock: value },
+      });
+    }
+
+    it('sale o sale_cancellation sin saleId, otro tipo con saleId y unitCost null fuera de sale_cancellation → Error sin escribir', async () => {
+      const variant = await newVariant();
+      const saleId = await insertSale();
+      const errors = [
+        await rejectionOf(record([saleLine(variant.id, '1')])),
+        await rejectionOf(record([cancellation(variant.id, '1', '1.0000')])),
+        await rejectionOf(
+          recordSale(saleId, [receipt(variant.id, warehouseId, '1', '1.0000')]),
+        ),
+        await rejectionOf(
+          record([
+            {
+              direction: 'inbound',
+              type: 'purchase_receipt',
+              variantId: variant.id,
+              warehouseId,
+              quantity: d('1'),
+              unitCost: null,
+            },
+          ]),
+        ),
+      ];
+      for (const error of errors) {
+        expect(error).toBeInstanceOf(Error);
+        expect(error).not.toBeInstanceOf(HttpException);
+      }
+      expect(await movementCount(variant.id)).toBe(0);
+    });
+
+    it('N1 y N10: venta sin promedio deja −2 sin costo; la cancelación sin costo no cambia el promedio', async () => {
+      const variant = await newVariant();
+      const saleId = await insertSale();
+      await setAllowNegative(true);
+      try {
+        const sold = await recordSale(saleId, [saleLine(variant.id, '2')], true);
+        expect(sold.movements[0].unitCost).toBeNull();
+        expect(sold.balances[0].onHand.toFixed(3)).toBe('-2.000');
+        expect(sold.balances[0].averageCost).toBeNull();
+      } finally {
+        await setAllowNegative(false);
+      }
+      await record([receipt(variant.id, warehouseId, '5', '15.0000')]);
+      const { movements, balances } = await recordSale(saleId, [
+        cancellation(variant.id, '2', null),
+      ]);
+      expect(movements[0].type).toBe('sale_cancellation');
+      expect(movements[0].unitCost).toBeNull();
+      expect(movements[0].averageCostAfter?.toFixed(4)).toBe('15.0000');
+      expect(balances[0].onHand.toFixed(3)).toBe('5.000');
+      const stored = await prisma.inventoryMovement.findMany({
+        where: { organizationId: org.id, variantId: variant.id, saleId },
+        orderBy: { sequence: 'asc' },
+        select: { type: true, saleId: true, adjustmentId: true },
+      });
+      expect(stored).toEqual([
+        { type: 'sale', saleId, adjustmentId: null },
+        { type: 'sale_cancellation', saleId, adjustmentId: null },
+      ]);
+    });
+
+    it('sin allowNegative (o con el flag apagado) la venta respeta la existencia', async () => {
+      const variant = await newVariant();
+      const saleId = await insertSale();
+      for (const allowNegative of [false, true]) {
+        const error = await rejectionOf(
+          recordSale(saleId, [saleLine(variant.id, '1')], allowNegative),
+        );
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toMatchObject({
+          errorCode: 'insufficient_stock',
+        });
+      }
+      expect(await movementCount(variant.id)).toBe(0);
+    });
+
+    it('RF-53: existencia inicial tras vender se admite; con un movimiento que no es de venta, 409', async () => {
+      const adjustment = async (n: number) =>
+        (
+          await prisma.stockAdjustment.create({
+            data: {
+              organizationId: org.id,
+              warehouseId,
+              folio: `AJ-9${String(n).padStart(6, '0')}`,
+              reason: 'initial_stock',
+            },
+            select: { id: true },
+          })
+        ).id;
+      const initial = (variantId: string): LedgerLine => ({
+        direction: 'inbound',
+        type: 'initial_stock',
+        variantId,
+        warehouseId,
+        quantity: d('5'),
+        unitCost: d('12.0000'),
+      });
+      const recordInitial = (adjustmentId: string, variantId: string) =>
+        prisma.$transaction((tx) =>
+          ledger.record(tx, {
+            organizationId: org.id,
+            actorId: null,
+            source: { adjustmentId },
+            lines: [initial(variantId)],
+          }),
+        );
+      const soldOnly = await newVariant();
+      const saleId = await insertSale();
+      await setAllowNegative(true);
+      try {
+        await recordSale(saleId, [saleLine(soldOnly.id, '2')], true);
+      } finally {
+        await setAllowNegative(false);
+      }
+      const { balances } = await recordInitial(await adjustment(1), soldOnly.id);
+      expect(balances[0].onHand.toFixed(3)).toBe('3.000');
+      expect(balances[0].averageCost?.toFixed(4)).toBe('12.0000');
+
+      const withReceipt = await newVariant();
+      await record([receipt(withReceipt.id, warehouseId, '1', '1.0000')]);
+      const error = await rejectionOf(
+        recordInitial(await adjustment(2), withReceipt.id),
+      );
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        errorCode: 'initial_stock_exists',
+      });
+    });
   });
 
   it('UPDATE y DELETE directos sobre inventory_movements fallan con el mensaje del trigger (AC 9)', async () => {

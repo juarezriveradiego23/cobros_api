@@ -2,6 +2,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import {
   parseUnitCost,
   planInbound,
+  planInboundWithoutCost,
   planOutbound,
   planRelease,
   planReserve,
@@ -222,6 +223,125 @@ describe('planOutbound (§5.3)', () => {
     });
     if ('problem' in negative) throw new Error(negative.problem);
     expect(negative.unitCost).toBeNull();
+  });
+});
+
+describe('existencias negativas y costo (tabla N1–N11 de design §12.2)', () => {
+  const POS = {
+    limit: 'on_hand',
+    allowNegative: true,
+    organizationAllowsNegative: true,
+  } as const;
+  /** Salida (venta o ajuste) como texto: existencia 3 decimales, costos 4 o null. */
+  function outbound(
+    before: CostBalance,
+    quantity: string,
+    options: Parameters<typeof planOutbound>[2] = POS,
+  ) {
+    const plan = planOutbound(before, d(quantity), options);
+    if ('problem' in plan) {
+      return { problem: plan.problem, available: plan.available.toFixed(3) };
+    }
+    return {
+      onHand: plan.onHandAfter.toFixed(3),
+      cost: plan.unitCost?.toFixed(4) ?? null,
+      average: plan.averageCostAfter?.toFixed(4) ?? null,
+    };
+  }
+
+  it('N1: 0 sin promedio, venta 2 → −2; costo null; promedio null', () => {
+    expect(outbound(balance('0', null), '2')).toEqual({
+      onHand: '-2.000',
+      cost: null,
+      average: null,
+    });
+  });
+
+  it('N2: 10 a 12.0000, venta 12 → −2; costo 12.0000; promedio 12.0000', () => {
+    expect(outbound(balance('10', '12.0000'), '12')).toEqual({
+      onHand: '-2.000',
+      cost: '12.0000',
+      average: '12.0000',
+    });
+  });
+
+  it('N3: −2 a 12.0000, entrada 5 a 15.0000 → 3; promedio 15.0000', () => {
+    expect(inbound(balance('-2', '12.0000'), '5', '15.0000')).toEqual({
+      onHand: '3.000',
+      cost: '15.0000',
+      average: '15.0000',
+    });
+  });
+
+  it('N4: −2 sin promedio, entrada 5 a 12.0000 → 3; promedio 12.0000', () => {
+    expect(inbound(balance('-2', null), '5', '12.0000')).toEqual({
+      onHand: '3.000',
+      cost: '12.0000',
+      average: '12.0000',
+    });
+  });
+
+  it('N5: −2 a 12.0000, entrada 5 sin costo → 3; costo 12.0000; promedio 12.0000', () => {
+    expect(inbound(balance('-2', '12.0000'), '5', null)).toEqual({
+      onHand: '3.000',
+      cost: '12.0000',
+      average: '12.0000',
+    });
+  });
+
+  it('N6: −2 sin promedio, entrada 5 sin costo → unit_cost_required', () => {
+    expect(planInbound(balance('-2', null), d('5'), null)).toEqual({
+      problem: 'unit_cost_required',
+    });
+  });
+
+  it('N7: −2 a 12.0000, conteo con contada 3 → diferencia +5 y entrada a 12.0000', () => {
+    const before = balance('-2', '12.0000');
+    const difference = d('3').minus(before.onHand);
+    expect(difference.toFixed(3)).toBe('5.000');
+    expect(inbound(before, difference.toFixed(), null)).toEqual({
+      onHand: '3.000',
+      cost: '12.0000',
+      average: '12.0000',
+    });
+  });
+
+  it('N8: −2 a 12.0000, ajuste de salida 1 → insufficient_stock (disponible −2)', () => {
+    expect(outbound(balance('-2', '12.0000'), '1', NO_NEGATIVE)).toEqual({
+      problem: 'insufficient_stock',
+      available: '-2.000',
+    });
+  });
+
+  it('N9: 8 a 12.0000, cancelación de 2 a 12.0000 → 10; promedio 12.0000', () => {
+    expect(inbound(balance('8', '12.0000'), '2', '12.0000')).toEqual({
+      onHand: '10.000',
+      cost: '12.0000',
+      average: '12.0000',
+    });
+  });
+
+  it('N10: 3 a 15.0000, cancelación de N1 (2 sin costo) → 5; sin costo; promedio 15.0000', () => {
+    const plan = planInboundWithoutCost(balance('3', '15.0000'), d('2'));
+    expect({
+      onHand: plan.onHandAfter.toFixed(3),
+      cost: plan.unitCost,
+      average: plan.averageCostAfter?.toFixed(4) ?? null,
+    }).toEqual({ onHand: '5.000', cost: null, average: '15.0000' });
+  });
+
+  it('N10 sin promedio: la cancelación sin costo deja el promedio en null', () => {
+    const plan = planInboundWithoutCost(balance('-2', null), d('2'));
+    expect(plan.onHandAfter.toFixed(3)).toBe('0.000');
+    expect(plan.averageCostAfter).toBeNull();
+  });
+
+  it('N11: −5 a 12.0000, cancelación de 2 a 10.0000 → −3; promedio 10.0000', () => {
+    expect(inbound(balance('-5', '12.0000'), '2', '10.0000')).toEqual({
+      onHand: '-3.000',
+      cost: '10.0000',
+      average: '10.0000',
+    });
   });
 });
 

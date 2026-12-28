@@ -51,6 +51,8 @@ export interface StockEntry {
   available: Quantity;
   minimum: Quantity | null;
   belowMinimum: boolean;
+  /** Existencia < 0 (venta del POS con `allow_negative_stock`). */
+  isNegative: boolean;
   /** `null` si no hay fila de saldo. */
   updatedAt: string | null;
   averageCost?: Cost | null; // †
@@ -113,7 +115,7 @@ export type MovementType =
   | 'sale_cancellation';
 
 export interface DocumentRef {
-  type: 'adjustment' | 'transfer';
+  type: 'adjustment' | 'transfer' | 'sale';
   id: string;
   folio: string;
 }

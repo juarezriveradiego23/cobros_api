@@ -15,6 +15,7 @@ import {
   invalidBranch,
   warehouseHasOpenTransfers,
   warehouseHasStock,
+  warehouseInUse,
   warehouseIsDefault,
   warehouseNotFound,
 } from './inventory-errors.js';
@@ -269,6 +270,13 @@ export class WarehousesService {
         });
         if (openTransfer) {
           throw warehouseHasOpenTransfers();
+        }
+        const cashRegister = await tx.cashRegister.findFirst({
+          where: { organizationId, warehouseId: warehouse.id, isActive: true },
+          select: { id: true },
+        });
+        if (cashRegister) {
+          throw warehouseInUse();
         }
       }
       const updated = await tx.warehouse.update({
