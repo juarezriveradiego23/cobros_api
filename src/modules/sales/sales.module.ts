@@ -2,6 +2,11 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
+import { CashRegistersController } from './cash-registers.controller.js';
+import { CashRegistersService } from './cash-registers.service.js';
+import { CashReportService } from './cash-report.service.js';
+import { CashSessionsController } from './cash-sessions.controller.js';
+import { CashSessionsService } from './cash-sessions.service.js';
 import { CommerceOperationsService } from './commerce-operations.service.js';
 import { CommerceTx } from './commerce-tx.js';
 
@@ -14,6 +19,13 @@ import { CommerceTx } from './commerce-tx.js';
  */
 @Module({
   imports: [CatalogModule, InventoryModule, AuthModule],
-  providers: [CommerceTx, CommerceOperationsService],
+  controllers: [CashRegistersController, CashSessionsController],
+  providers: [
+    CommerceTx,
+    CommerceOperationsService,
+    CashRegistersService,
+    CashSessionsService,
+    CashReportService,
+  ],
 })
 export class SalesModule {}

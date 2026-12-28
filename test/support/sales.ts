@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
 import {
   Prisma,
   type PrismaClient,
 } from '../../src/generated/prisma/client.js';
+import { bearer } from './catalog.js';
 import { createUser, uniqueSuffix, type TestOrganization } from './fixtures.js';
+import { newKey } from './inventory.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 

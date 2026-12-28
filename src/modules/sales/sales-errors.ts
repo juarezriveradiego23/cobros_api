@@ -214,6 +214,13 @@ export const cashRegisterInUse = () =>
 export const cashRegisterInactive = () =>
   conflict('cash_register_inactive', 'La caja está desactivada');
 
+/** Reactivar una caja cuyo almacén está inactivo (design §8.1, R5). */
+export const cashRegisterWarehouseInactive = () =>
+  new ConflictException(
+    'El almacén de la caja está inactivo; cámbialo antes de reactivarla',
+    { errorCode: 'invalid_warehouse' },
+  );
+
 // Sesiones.
 
 /** `cashRegisterId` de un cuerpo (abrir sesión) inexistente o de otra organización. */
@@ -241,6 +248,12 @@ export const insufficientCash = (expectedCash: string) =>
     `No hay suficiente efectivo en la caja; el esperado es ${expectedCash}`,
     { expectedCash },
   );
+
+// POS.
+
+/** Código fuera de `POS_LOOKUP_CODE`, inexistente, o variante/producto inactivo. */
+export const variantNotFound = () =>
+  notFound('variant_not_found', 'No hay una variante activa con ese código');
 
 // Datos del ticket.
 
