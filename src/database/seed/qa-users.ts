@@ -7,6 +7,11 @@ import {
   seedCatalogSample,
 } from './catalog-seed.js';
 import {
+  DEMO_B_INVENTORY,
+  type InventorySeedSummary,
+  seedInventorySample,
+} from './inventory-seed.js';
+import {
   DEMO_ORGANIZATION,
   EXTRA_ORGANIZATION,
   type OrganizationSeedSummary,
@@ -64,6 +69,7 @@ export type QaUserOutcome = 'created' | 'reset' | 'unchanged';
 export interface QaSeedSummary {
   organization: OrganizationSeedSummary;
   catalog: CatalogSeedSummary;
+  inventory: InventorySeedSummary;
   users: { username: string; outcome: QaUserOutcome }[];
 }
 
@@ -71,7 +77,7 @@ const hasher = new PinHasher();
 
 /**
  * Usuarios QA en `demo-b` (solo desarrollo y pruebas). Idempotente: asegura
- * permisos, la organización y su catálogo de ejemplo; crea los usuarios que
+ * permisos, la organización, su catálogo y sus existencias de ejemplo; crea los usuarios que
  * falten con el PIN de su variable y `mustChangePin = false`; restablece los
  * que no entran con ese PIN o están bloqueados, inactivos, con intentos
  * fallidos o con cambio de PIN pendiente; no toca los que están bien. Nunca
@@ -96,6 +102,11 @@ export async function seedQaUsers(
   });
   const organizationId = organization.organizationId;
   const catalog = await seedCatalogSample(tx, organizationId, DEMO_B_CATALOG);
+  const inventory = await seedInventorySample(
+    tx,
+    organizationId,
+    DEMO_B_INVENTORY,
+  );
 
   const branch = await tx.branch.findUniqueOrThrow({
     where: { organizationId_code: { organizationId, code: 'matriz' } },
@@ -177,5 +188,5 @@ export async function seedQaUsers(
     });
     users.push({ username: spec.username, outcome });
   }
-  return { organization, catalog, users };
+  return { organization, catalog, inventory, users };
 }

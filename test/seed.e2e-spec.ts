@@ -11,12 +11,18 @@ import {
   SEED_ADMIN_USERNAME,
   seed,
 } from '../src/database/seed/seed.js';
+import {
+  DEMO_B_INVENTORY,
+  DEMO_INVENTORY,
+  type SampleStock,
+} from '../src/database/seed/inventory-seed.js';
 import { ean13CheckDigit } from '../src/modules/catalog/domain/ean13.js';
 import {
   ROLE_MATRIX,
   type SystemRoleCode,
 } from '../src/modules/authz/permissions.js';
 import { createTestPrisma, TEST_ADMIN_PIN } from './support/fixtures.js';
+import { expectReconciled } from './support/inventory.js';
 
 /** Tablas del catálogo cuyo `max(updated_at)` no debe moverse. */
 const CATALOG_TABLES = [
@@ -28,6 +34,7 @@ const CATALOG_TABLES = [
   'product_prices',
   'barcodes',
   'product_images',
+  'inventories',
 ] as const;
 
 // AC 12, 26, 27 y 6: el seed es idempotente, no toca al admin existente y
@@ -61,6 +68,10 @@ describe('Seed (e2e)', () => {
       variants,
       prices,
       barcodes,
+      inventories,
+      movements,
+      adjustments,
+      adjustmentItems,
     ] = await Promise.all([
       prisma.organization.count(),
       prisma.branch.count(),
@@ -78,6 +89,10 @@ describe('Seed (e2e)', () => {
       prisma.productVariant.count(),
       prisma.productPrice.count(),
       prisma.barcode.count(),
+      prisma.inventory.count(),
+      prisma.inventoryMovement.count(),
+      prisma.stockAdjustment.count(),
+      prisma.stockAdjustmentItem.count(),
     ]);
     const admin = await prisma.user.findFirstOrThrow({
       where: {
@@ -119,6 +134,10 @@ describe('Seed (e2e)', () => {
         variants,
         prices,
         barcodes,
+        inventories,
+        movements,
+        adjustments,
+        adjustmentItems,
       },
       admin,
       updatedAt,
@@ -158,6 +177,82 @@ describe('Seed (e2e)', () => {
       existing: DEMO_CATALOG.length,
     });
     expect(DEMO_CATALOG).toHaveLength(5);
+    // global-setup también sembró las existencias: todas se saltan.
+    expect(summary.organizations[0].inventory).toEqual({
+      stocked: [],
+      skipped: DEMO_INVENTORY.map((line) => line.sku),
+    });
+  });
+
+  /** Saldo de `principal` por SKU de una organización. */
+  async function stockOf(
+    organizationCode: string,
+    sample: readonly SampleStock[],
+  ) {
+    const org = await prisma.organization.findUniqueOrThrow({
+      where: { code: organizationCode },
+      select: { id: true },
+    });
+    const rows = await prisma.inventory.findMany({
+      where: {
+        organizationId: org.id,
+        warehouse: { code: 'principal' },
+        variant: { sku: { in: sample.map((line) => line.sku) } },
+      },
+      include: { variant: { select: { sku: true } } },
+    });
+    return new Map(rows.map((row) => [row.variant.sku, row]));
+  }
+
+  /** Comprueba las existencias de ejemplo: movimientos, saldo, promedio, mínimo y bajo mínimo. */
+  async function expectSampleStock(
+    organizationCode: string,
+    sample: readonly SampleStock[],
+    belowMinimum: string[],
+  ) {
+    const bySku = await stockOf(organizationCode, sample);
+    for (const line of sample) {
+      const row = bySku.get(line.sku);
+      expect([line.sku, row?.lastMovementSeq]).toEqual([line.sku, 1]);
+      expect(row!.onHand.toFixed(3)).toBe(Number(line.quantity).toFixed(3));
+      expect(row!.averageCost?.toFixed(4)).toBe(line.unitCost);
+      expect(row!.minimumQuantity?.toFixed(3) ?? null).toBe(
+        line.minimum === undefined ? null : Number(line.minimum).toFixed(3),
+      );
+      const movement = await prisma.inventoryMovement.findFirstOrThrow({
+        where: { inventory: { id: row!.id } },
+        include: { adjustment: true },
+      });
+      expect(movement).toMatchObject({
+        type: 'initial_stock',
+        sequence: 1,
+        createdById: null,
+      });
+      expect(movement.adjustment).toMatchObject({
+        reason: 'initial_stock',
+        status: 'applied',
+        notes: 'Existencia inicial de ejemplo',
+        createdById: null,
+      });
+    }
+    const below = [...bySku.values()]
+      .filter(
+        (row) =>
+          row.minimumQuantity !== null &&
+          row.onHand.minus(row.reservedQuantity).lessThan(row.minimumQuantity),
+      )
+      .map((row) => row.variant.sku);
+    expect(below).toEqual(belowMinimum);
+    const org = await prisma.organization.findUniqueOrThrow({
+      where: { code: organizationCode },
+    });
+    await expectReconciled(prisma, org.id);
+  }
+
+  it('demo: existencias de ejemplo por movimientos, una bajo mínimo y conciliación vacía (AC 25)', async () => {
+    await expectSampleStock(DEMO_ORGANIZATION.code, DEMO_INVENTORY, [
+      'DEMO-REF-600',
+    ]);
   });
 
   it('demo tiene las ocho unidades y el catálogo de ejemplo con su desglose', async () => {
@@ -257,6 +352,13 @@ describe('Seed (e2e)', () => {
       created: 0,
       existing: DEMO_B_CATALOG.length,
     });
+    expect(second.organizations[1].inventory).toEqual({
+      stocked: [],
+      skipped: DEMO_B_INVENTORY.map((line) => line.sku),
+    });
+    await expectSampleStock(EXTRA_ORGANIZATION.code, DEMO_B_INVENTORY, [
+      'DEMOB-CLA-KG',
+    ]);
 
     // AC 27: sin nombres, SKU ni códigos en común.
     const keys = (products: Awaited<ReturnType<typeof catalogOf>>) => ({

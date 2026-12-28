@@ -29,7 +29,8 @@
     "db:logs": "docker compose logs -f",
     "api:docker": "docker compose --profile api up -d --build",
     "db:seed": "prisma db seed",
-    "db:seed:qa": "jiti prisma/seed-qa.ts"
+    "db:seed:qa": "jiti prisma/seed-qa.ts",
+    "inventory:reconcile": "jiti prisma/reconcile-inventory.ts"
   },
   "dependencies": {
     "@nestjs/authentication": "^1.0.0",
