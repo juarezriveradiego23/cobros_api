@@ -65,13 +65,37 @@ export class InventoryTx {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async write<T>(
+  write<T>(
     fn: (tx: Tx) => Promise<T>,
     options?: { timeout?: number },
   ): Promise<T> {
+    return this.run(fn, {
+      timeout: options?.timeout ?? DEFAULT_INVENTORY_TX_TIMEOUT,
+    });
+  }
+
+  /**
+   * Varias lecturas con una sola instantánea (`REPEATABLE READ`, NIT-2): una
+   * escritura que se confirma entre ellas no se ve en ninguna. Las consultas
+   * dentro de `fn` van en serie (una conexión).
+   */
+  snapshot<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.run(fn, {
+      timeout: DEFAULT_INVENTORY_TX_TIMEOUT,
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    });
+  }
+
+  private async run<T>(
+    fn: (tx: Tx) => Promise<T>,
+    options: {
+      timeout: number;
+      isolationLevel?: Prisma.TransactionIsolationLevel;
+    },
+  ): Promise<T> {
     try {
       return await this.prisma.$transaction(fn, {
-        timeout: options?.timeout ?? DEFAULT_INVENTORY_TX_TIMEOUT,
+        ...options,
         maxWait: INVENTORY_TX_MAX_WAIT,
       });
     } catch (e) {

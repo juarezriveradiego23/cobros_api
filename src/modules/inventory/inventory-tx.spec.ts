@@ -196,6 +196,38 @@ describe('InventoryTx.write (§7.4)', () => {
   });
 });
 
+describe('InventoryTx.snapshot (NIT-2)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('abre la transacción en REPEATABLE READ con timeout y maxWait de 5 s', async () => {
+    const prisma = {
+      $transaction: vi.fn(
+        (fn: (tx: unknown) => Promise<unknown>, _options?: unknown) => fn({}),
+      ),
+    };
+    const inventoryTx = new InventoryTx(prisma as unknown as PrismaService);
+    await expect(inventoryTx.snapshot(() => Promise.resolve(3))).resolves.toBe(
+      3,
+    );
+    expect(prisma.$transaction.mock.calls[0][1]).toEqual({
+      timeout: 5_000,
+      maxWait: 5_000,
+      isolationLevel: 'RepeatableRead',
+    });
+  });
+
+  it('P2028 → 409 concurrent_update, igual que write', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const thrown = (await failingWith(knownError('P2028'))
+      .snapshot(() => Promise.resolve())
+      .catch((e: unknown) => e)) as HttpException;
+    expect(thrown).toBeInstanceOf(ConflictException);
+    expect(thrown.errorCode).toBe('concurrent_update');
+  });
+});
+
 describe('InventoryTx.requirePermission', () => {
   const inventoryTx = new InventoryTx({} as PrismaService);
   const actor = (permissions: string[]) =>
