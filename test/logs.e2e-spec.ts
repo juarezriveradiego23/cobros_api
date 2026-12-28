@@ -10,7 +10,7 @@ import {
   postLogin,
   refreshCookieFrom,
 } from './support/auth.js';
-import { bearer, unitId } from './support/catalog.js';
+import { bearer, tokenFor, unitId } from './support/catalog.js';
 import {
   createOrganization,
   createTestPrisma,
@@ -21,7 +21,15 @@ import {
   createWarehouse,
   expectReconciled,
   newKey,
+  stockIn,
 } from './support/inventory.js';
+import {
+  confirmSale,
+  createCashRegister,
+  createSellable,
+  openSession,
+  saleBody,
+} from './support/sales.js';
 
 // AC 14: la salida real de pino (nivel trace) no contiene PIN, tokens ni la
 // cookie del refresh.
@@ -220,6 +228,114 @@ describe('Logs sin secretos (e2e)', () => {
     expect(captured).toContain(
       `"url":"/api/v1/inventory/transfers/${transfer.body.id}/receive"`,
     );
+    const scrubbed = captured.replace(
+      /"(time|pid|responseTime|retryAfter)":\d+/g,
+      '',
+    );
+    for (const secret of secrets) {
+      expect(secret).toBeTruthy();
+      expect(scrubbed).not.toContain(secret);
+    }
+    await expectReconciled(prisma, org.id);
+  });
+
+  // Criterio 28 (design §15.4): una venta con supervisor y referencias de
+  // tarjeta y transferencia, una cancelación con supervisor y un PIN de
+  // supervisor incorrecto no dejan PIN, tokens, cookie ni referencias
+  // completas en los logs.
+  it('venta y cancelación con supervisor y referencias de pago sin secretos en los logs', async () => {
+    const server = app.getHttpServer();
+    const org = await createOrganization(prisma);
+    const [admin, manager, cashier] = await Promise.all([
+      createUser(prisma, { organization: org, roles: ['admin'] }),
+      createUser(prisma, {
+        organization: org,
+        roles: ['manager'],
+        pin: '318270',
+      }),
+      createUser(prisma, {
+        organization: org,
+        roles: ['cashier'],
+        pin: '920463',
+      }),
+    ]);
+    const adminToken = await tokenFor(server, org, admin);
+    const credentials = {
+      organizationCode: org.code,
+      username: cashier.username,
+      pin: cashier.pin,
+    };
+    const native = await postLogin(server, credentials).expect(200);
+    const web = await postLogin(server, credentials, { web: true }).expect(200);
+    const cookie = refreshCookieFrom(web)!;
+    const token = native.body.accessToken as string;
+    const webToken = web.body.accessToken as string;
+    const wrongPin = '647381';
+    const cardReference = 'AUT-LOG-918273';
+    const transferReference = 'SPEI-LOG-55501234';
+    const secrets = [
+      cashier.pin,
+      manager.pin,
+      wrongPin,
+      token,
+      native.body.refreshToken as string,
+      webToken,
+      cookie,
+      cardReference,
+      transferReference,
+    ];
+
+    const pza = await unitId(prisma, org.id, 'pza');
+    const register = await createCashRegister(prisma, org);
+    const variant = await createSellable(server, adminToken, pza, {
+      price: '100.00',
+    });
+    await stockIn(server, adminToken, register.warehouseId, [
+      { variantId: variant.id, quantity: '10', unitCost: '40.0000' },
+    ]);
+    await openSession(server, token, register.id, '100.00');
+    const start = lines.length;
+
+    // 15 % de descuento sobre 100.00: el cajero necesita supervisor.
+    const body = (pin: string) =>
+      saleBody(
+        [{ variantId: variant.id, quantity: '1' }],
+        [
+          { method: 'card', amount: '50.00', reference: cardReference },
+          { method: 'transfer', amount: '35.00', reference: transferReference },
+        ],
+        '85.00',
+        {
+          globalDiscount: { type: 'percent', value: '15' },
+          supervisor: { username: manager.username, pin },
+        },
+      );
+    const wrong = await confirmSale(server, token, body(wrongPin)).expect(403);
+    expect(wrong.body.errorCode).toBe('invalid_supervisor_credentials');
+    const sale = await confirmSale(server, token, body(manager.pin)).expect(
+      201,
+    );
+    expect(sale.body.discountAuthorization.authorizedBy.username).toBe(
+      manager.username,
+    );
+
+    // Cancelación desde el navegador: token web, cookie y Origin.
+    await request(server)
+      .post(`/api/v1/sales/${sale.body.id}/cancel`)
+      .set(bearer(webToken))
+      .set('Origin', WEB_ORIGIN)
+      .set('X-Cobros-Client', 'web')
+      .set('Cookie', `${REFRESH_COOKIE}=${cookie}`)
+      .set('Idempotency-Key', newKey())
+      .send({
+        reason: 'Cliente se arrepintió',
+        supervisor: { username: manager.username, pin: manager.pin },
+      })
+      .expect(200);
+
+    const captured = lines.slice(start).join('');
+    expect(captured).toContain('"url":"/api/v1/sales"');
+    expect(captured).toContain(`"url":"/api/v1/sales/${sale.body.id}/cancel"`);
     const scrubbed = captured.replace(
       /"(time|pid|responseTime|retryAfter)":\d+/g,
       '',
