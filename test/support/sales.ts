@@ -5,7 +5,7 @@ import {
   Prisma,
   type PrismaClient,
 } from '../../src/generated/prisma/client.js';
-import { bearer } from './catalog.js';
+import { bearer, createProduct } from './catalog.js';
 import { createUser, uniqueSuffix, type TestOrganization } from './fixtures.js';
 import { newKey } from './inventory.js';
 
@@ -217,4 +217,64 @@ export async function priceVariant(
       `priceVariant esperaba 200 y recibió ${res.status}: ${JSON.stringify(res.body)}`,
     );
   }
+}
+
+/**
+ * Producto de una variante listo para vender: `POST /products` con precio
+ * (IVA incluido) y perfil de IVA; `price: null` lo deja sin precio.
+ */
+export async function createSellable(
+  server: App,
+  token: string,
+  unitId: string,
+  options: {
+    price?: string | null;
+    taxProfile?: 'IVA_16' | 'IVA_8' | 'IVA_0' | 'EXENTO';
+    name?: string;
+    sku?: string;
+    barcodes?: string[];
+  } = {},
+): Promise<{ id: string; sku: string; productId: string }> {
+  const price = options.price === undefined ? '10.00' : options.price;
+  const product = await createProduct(server, token, {
+    unitId,
+    taxProfile: options.taxProfile ?? 'IVA_16',
+    ...(options.name ? { name: options.name } : {}),
+    variants: [
+      {
+        ...(price === null ? {} : { price }),
+        ...(options.sku ? { sku: options.sku } : {}),
+        ...(options.barcodes ? { barcodes: options.barcodes } : {}),
+      },
+    ],
+  });
+  const [variant] = product.variants;
+  return { id: variant.id, sku: variant.sku, productId: product.id };
+}
+
+/** Filas que escribe una venta, para comprobar que nada quedó guardado. */
+export async function commerceCounts(
+  prisma: PrismaClient,
+  organizationId: string,
+): Promise<Record<string, number>> {
+  const where = { organizationId };
+  return {
+    sales: await prisma.sale.count({ where }),
+    saleItems: await prisma.saleItem.count({ where }),
+    payments: await prisma.payment.count({ where }),
+    paymentTransactions: await prisma.paymentTransaction.count({ where }),
+    cashMovements: await prisma.cashMovement.count({ where }),
+    inventoryMovements: await prisma.inventoryMovement.count({ where }),
+    inventories: await prisma.inventory.count({ where }),
+    commerceOperations: await prisma.commerceOperation.count({ where }),
+    // Σ next_value de los folios de venta: un rollback no deja hueco.
+    saleSequences: Number(
+      (
+        await prisma.sequence.aggregate({
+          where: { organizationId, code: { startsWith: 'sale:' } },
+          _sum: { nextValue: true },
+        })
+      )._sum.nextValue ?? 0,
+    ),
+  };
 }

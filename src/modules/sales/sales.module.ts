@@ -9,6 +9,8 @@ import { CashSessionsController } from './cash-sessions.controller.js';
 import { CashSessionsService } from './cash-sessions.service.js';
 import { CommerceOperationsService } from './commerce-operations.service.js';
 import { CommerceTx } from './commerce-tx.js';
+import { PaymentMethodsController, PosController } from './pos.controller.js';
+import { PosService } from './pos.service.js';
 
 /**
  * Ventas, pagos y cajas (fases 5 y 6, design §1). Un solo módulo porque
@@ -19,13 +21,19 @@ import { CommerceTx } from './commerce-tx.js';
  */
 @Module({
   imports: [CatalogModule, InventoryModule, AuthModule],
-  controllers: [CashRegistersController, CashSessionsController],
+  controllers: [
+    CashRegistersController,
+    CashSessionsController,
+    PosController,
+    PaymentMethodsController,
+  ],
   providers: [
     CommerceTx,
     CommerceOperationsService,
     CashRegistersService,
     CashSessionsService,
     CashReportService,
+    PosService,
   ],
 })
 export class SalesModule {}
