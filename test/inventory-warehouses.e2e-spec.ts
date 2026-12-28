@@ -354,7 +354,7 @@ describe('Inventario: almacenes (e2e)', () => {
       await record([
         {
           direction: 'outbound',
-          type: 'sale',
+          type: 'supplier_return',
           variantId: variant,
           warehouseId: w.id,
           quantity: d('3'),
@@ -388,7 +388,7 @@ describe('Inventario: almacenes (e2e)', () => {
       await record([
         {
           direction: 'outbound',
-          type: 'sale',
+          type: 'supplier_return',
           variantId: variant,
           warehouseId: w.id,
           quantity: d('2'),

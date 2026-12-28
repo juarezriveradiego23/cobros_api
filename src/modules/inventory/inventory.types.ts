@@ -109,7 +109,8 @@ export type MovementType =
   | 'sale'
   | 'sale_return'
   | 'purchase_receipt'
-  | 'supplier_return';
+  | 'supplier_return'
+  | 'sale_cancellation';
 
 export interface DocumentRef {
   type: 'adjustment' | 'transfer';

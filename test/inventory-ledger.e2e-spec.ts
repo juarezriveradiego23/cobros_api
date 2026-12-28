@@ -47,7 +47,7 @@ const sale = (
   line?: number,
 ): LedgerLine => ({
   direction: 'outbound',
-  type: 'sale',
+  type: 'supplier_return',
   variantId,
   warehouseId,
   quantity: d(quantity),
