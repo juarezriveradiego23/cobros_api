@@ -3,7 +3,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { createTestApp } from './support/app.js';
-import { bearer, tokenFor } from './support/catalog.js';
+import { bearer, tokenFor, unitId } from './support/catalog.js';
 import {
   countAudit,
   createOrganization,
@@ -12,11 +12,19 @@ import {
   uniqueSuffix,
   type TestOrganization,
 } from './support/fixtures.js';
-import { createWarehouse, newKey } from './support/inventory.js';
 import {
+  createWarehouse,
+  expectReconciled,
+  newKey,
+  stockIn,
+} from './support/inventory.js';
+import {
+  confirmSale,
   createCashRegister,
   createPaymentMethods,
+  createSellable,
   openSession,
+  saleBody,
 } from './support/sales.js';
 
 // Cajas, sesiones, movimientos de efectivo, cierre y corte (design §8, §18.2;
@@ -112,6 +120,7 @@ describe('Caja: cajas y sesiones (e2e)', () => {
   });
 
   afterAll(async () => {
+    await expectReconciled(prisma, org.id);
     await app.close();
     await prisma.$disconnect();
   });
@@ -786,6 +795,172 @@ describe('Caja: cajas y sesiones (e2e)', () => {
       expect(foreign.body.items.map((s: { id: string }) => s.id)).not.toContain(
         sa.id,
       );
+    });
+  });
+  describe('AC-008 (criterio 22): el ejemplo de RF-11', () => {
+    it('fondo 500.00 → esperado 600.00; contado 590.00 → diferencia −10.00; el corte cuadra; después todo da 409', async () => {
+      const pza = await unitId(prisma, org.id, 'pza');
+      const productA = await createSellable(server, adminToken, pza, {
+        price: '252.40',
+      });
+      const productB = await createSellable(server, adminToken, pza, {
+        price: '150.00',
+      });
+      await stockIn(server, adminToken, defaultWarehouseId, [
+        { variantId: productA.id, quantity: '10', unitCost: '100.0000' },
+        { variantId: productB.id, quantity: '10', unitCost: '50.0000' },
+      ]);
+      const r = await register();
+      const { token } = await cashier();
+      const session = await openSession(server, token, r.id, '500.00');
+      // Venta A: efectivo 300.00 sobre 252.40 → cambio 47.60, sale +252.40.
+      const saleA = await confirmSale(
+        server,
+        token,
+        saleBody(
+          [{ variantId: productA.id, quantity: '1' }],
+          [{ method: 'cash', amount: '300.00' }],
+          '252.40',
+        ),
+      ).expect(201);
+      expect(saleA.body.changeAmount).toBe('47.60');
+      // Venta B: tarjeta 100.00 + efectivo 50.00 → sale +50.00.
+      await confirmSale(
+        server,
+        token,
+        saleBody(
+          [{ variantId: productB.id, quantity: '1' }],
+          [
+            { method: 'card', amount: '100.00', reference: 'AUT-11' },
+            { method: 'cash', amount: '50.00' },
+          ],
+          '150.00',
+        ),
+      ).expect(201);
+      await movement(token, session.id, {
+        type: 'in',
+        amount: '200.00',
+        reason: 'Cambio',
+      }).expect(201);
+      await movement(token, session.id, {
+        type: 'out',
+        amount: '150.00',
+        reason: 'Retiro parcial',
+      }).expect(201);
+      // Cancelación de A (gerente): sale_cancellation −252.40.
+      await post(`/sales/${saleA.body.id}/cancel`, managerToken)
+        .set('Idempotency-Key', newKey())
+        .send({ reason: 'Devolución' })
+        .expect(200);
+      const live = await get('/cash-sessions/current', token).expect(200);
+      expect(live.body).toMatchObject({
+        expectedCash: '600.00',
+        salesCount: 1,
+        salesTotal: '150.00',
+      });
+
+      const closed = await close(token, session.id, {
+        countedCash: '590.00',
+      }).expect(200);
+      expect(closed.body).toMatchObject({
+        status: 'closed',
+        expectedCash: '600.00',
+        countedCash: '590.00',
+        difference: '-10.00',
+      });
+      const stored = await prisma.cashSession.findUniqueOrThrow({
+        where: { id: session.id },
+      });
+      const recomputed = await prisma.$queryRaw<{ expected: string }[]>`
+        SELECT (s.opening_float + COALESCE((SELECT sum(m.amount) FROM cash_movements m
+                WHERE m.cash_session_id = s.id), 0))::text AS expected
+        FROM cash_sessions s WHERE s.id = ${session.id}::uuid`;
+      expect(stored.expectedCash!.toFixed(2)).toBe('600.00');
+      expect(recomputed[0].expected).toBe('600.00');
+
+      const report = await get(
+        `/cash-sessions/${session.id}/report`,
+        token,
+      ).expect(200);
+      expect(report.body).toMatchObject({
+        preliminary: false,
+        session: { id: session.id, status: 'closed' },
+        sales: {
+          completedCount: 1,
+          completedTotal: '150.00',
+          cancelledCount: 1,
+          cancelledTotal: '252.40',
+          discountTotal: '0.00',
+        },
+        payments: [
+          { method: 'cash', count: 1, amount: '50.00' },
+          { method: 'card', count: 1, amount: '100.00' },
+          { method: 'transfer', count: 0, amount: '0.00' },
+        ],
+        transfers: {
+          pending: { count: 0, amount: '0.00' },
+          verified: { count: 0, amount: '0.00' },
+          rejected: { count: 0, amount: '0.00' },
+        },
+        voided: {
+          cards: { count: 0, amount: '0.00' },
+          transfers: { count: 0, amount: '0.00' },
+        },
+        taxDetails: [
+          {
+            taxProfile: 'IVA_16',
+            taxRate: '0.16',
+            baseAmount: '129.31',
+            taxAmount: '20.69',
+          },
+        ],
+        cash: {
+          openingFloat: '500.00',
+          cashReceived: '350.00',
+          changeGiven: '47.60',
+          cashSales: '302.40',
+          cashRefunds: '252.40',
+          deposits: '200.00',
+          withdrawals: '150.00',
+          expectedCash: '600.00',
+        },
+        countedCash: '590.00',
+        difference: '-10.00',
+      });
+      expect(
+        report.body.movements.map(
+          (m: { type: string; amount: string; reason: string }) => [
+            m.type,
+            m.amount,
+            m.reason,
+          ],
+        ),
+      ).toEqual([
+        ['in', '200.00', 'Cambio'],
+        ['out', '150.00', 'Retiro parcial'],
+      ]);
+
+      // Después del cierre: vender → 409 cash_session_required; efectivo o cerrar de nuevo → 409 cash_session_closed.
+      const sell = await confirmSale(
+        server,
+        token,
+        saleBody(
+          [{ variantId: productB.id, quantity: '1' }],
+          [{ method: 'cash', amount: '150.00' }],
+          '150.00',
+        ),
+      ).expect(409);
+      expect(sell.body.errorCode).toBe('cash_session_required');
+      const cash = await movement(token, session.id, {
+        type: 'in',
+        amount: '1.00',
+        reason: 'x',
+      }).expect(409);
+      expect(cash.body.errorCode).toBe('cash_session_closed');
+      const again = await close(token, session.id, {
+        countedCash: '590.00',
+      }).expect(409);
+      expect(again.body.errorCode).toBe('cash_session_closed');
     });
   });
 });

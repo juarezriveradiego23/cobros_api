@@ -11,7 +11,7 @@ import {
   type TestOrganization,
   type TestUser,
 } from './support/fixtures.js';
-import { expectReconciled } from './support/inventory.js';
+import { expectReconciled, newKey } from './support/inventory.js';
 import {
   confirmSale,
   createCashRegister,
@@ -24,9 +24,10 @@ import {
 interface Row {
   id: string;
   folio: string;
+  payments: { id: string; method: string }[];
 }
 
-// Listado de ventas (design §5.4.1, §18.2).
+// Listados de ventas y de transferencias por verificar (design §5.4.1, §18.2).
 describe('Ventas: listados (e2e)', () => {
   let app: INestApplication<App>;
   let server: App;
@@ -42,6 +43,7 @@ describe('Ventas: listados (e2e)', () => {
   let s1: Row;
   let s2: Row;
   let s3: Row;
+  let variantId: string;
 
   const get = (path: string, t = managerToken) =>
     request(server).get(`/api/v1${path}`).set(bearer(t));
@@ -88,6 +90,7 @@ describe('Ventas: listados (e2e)', () => {
     const v = await createSellable(server, adminToken, pza, {
       price: '100.00',
     });
+    variantId = v.id;
     const items = [{ variantId: v.id, quantity: '1' }];
     s1 = (
       await confirmSale(
@@ -213,5 +216,111 @@ describe('Ventas: listados (e2e)', () => {
       const res = await get(`/sales?${query}`).expect(400);
       expect(res.body.errorCode).toBe('validation_failed');
     }
+  });
+  describe('GET /payments/pending-transfers y banderas tras verificar, rechazar y cancelar', () => {
+    const transferOf = (sale: Row) =>
+      sale.payments.find((p) => p.method === 'transfer')!.id;
+    const pendingIds = async (query = '', t = managerToken) =>
+      (
+        await get(`/payments/pending-transfers?${query}`, t).expect(200)
+      ).body.items.map((r: { id: string }) => r.id);
+    const transferSale = async (t: string) =>
+      (
+        await confirmSale(
+          server,
+          t,
+          saleBody(
+            [{ variantId, quantity: '1' }],
+            [
+              {
+                method: 'transfer',
+                amount: '100.00',
+                reference: 'SPEI-REF-001',
+              },
+            ],
+            '100.00',
+          ),
+        ).expect(201)
+      ).body as Row;
+    const command = (path: string, body: Record<string, unknown> = {}) =>
+      request(server)
+        .post(`/api/v1${path}`)
+        .set(bearer(managerToken))
+        .set('Idempotency-Key', newKey())
+        .send(body);
+
+    it('solo pendientes, las más viejas primero, con filtros de sucursal, caja y fechas', async () => {
+      const s4 = await transferSale(bToken);
+      const res = await get('/payments/pending-transfers').expect(200);
+      expect(res.body).toMatchObject({ page: 1, pageSize: 20, total: 2 });
+      expect(res.body.items.map((r: { id: string }) => r.id)).toEqual([
+        transferOf(s2),
+        transferOf(s4),
+      ]);
+      expect(res.body.items[0]).toEqual({
+        id: transferOf(s2),
+        saleId: s2.id,
+        folio: s2.folio,
+        createdAt: expect.any(String),
+        branch: { id: org.branchId, name: expect.any(String) },
+        cashRegister: { id: registerA, name: 'Caja de prueba' },
+        cashier: { id: cashierA.id, username: cashierA.username },
+        amount: '60.00',
+        reference: 'SPEI-1',
+      });
+      expect(await pendingIds(`branchId=${org.branchId}`)).toEqual([
+        transferOf(s2),
+        transferOf(s4),
+      ]);
+      expect(await pendingIds(`branchId=${newKey()}`)).toEqual([]);
+      expect(await pendingIds(`cashRegisterId=${registerB}`)).toEqual([
+        transferOf(s4),
+      ]);
+      const created = (
+        await prisma.payment.findUniqueOrThrow({
+          where: { id: transferOf(s4) },
+        })
+      ).createdAt;
+      expect(await pendingIds(`from=${created.toISOString()}`)).toEqual([
+        transferOf(s4),
+      ]);
+      expect(
+        await pendingIds(`to=${new Date(created.getTime() - 1).toISOString()}`),
+      ).toEqual([transferOf(s2)]);
+      expect(await pendingIds('pageSize=1&page=2')).toEqual([transferOf(s4)]);
+      const denied = await get('/payments/pending-transfers', aToken).expect(
+        403,
+      );
+      expect(denied.body.errorCode).toBe('permission_denied');
+      for (const query of [
+        'branchId=x',
+        'cashRegisterId=x',
+        'from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z',
+      ]) {
+        await get(`/payments/pending-transfers?${query}`).expect(400);
+      }
+    });
+
+    it('rechazada: sale de pendientes y entra en hasRejectedPayment; cancelada: status=cancelled y su transferencia ya no está pendiente', async () => {
+      const rejected = await transferSale(aToken);
+      await command(`/payments/${transferOf(rejected)}/reject`, {
+        reason: 'No llegó',
+      }).expect(200);
+      expect(await ids('hasRejectedPayment=true')).toEqual([rejected.id]);
+      expect(await ids('hasRejectedPayment=false')).not.toContain(rejected.id);
+      expect(await pendingIds()).not.toContain(transferOf(rejected));
+
+      const cancelled = await transferSale(aToken);
+      expect(await pendingIds()).toContain(transferOf(cancelled));
+      await command(`/sales/${cancelled.id}/cancel`, {
+        reason: 'Devolución',
+      }).expect(200);
+      expect(await ids('status=cancelled')).toEqual([cancelled.id]);
+      expect(await ids('status=completed')).not.toContain(cancelled.id);
+      expect(await pendingIds()).not.toContain(transferOf(cancelled));
+      expect(
+        await ids(`hasPendingTransfer=true&cashSessionId=${sessionA}`),
+      ).toEqual([s2.id]);
+    });
   });
 });

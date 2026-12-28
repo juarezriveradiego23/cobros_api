@@ -10,7 +10,10 @@ import { CashSessionsService } from './cash-sessions.service.js';
 import { CommerceOperationsService } from './commerce-operations.service.js';
 import { CommerceTx } from './commerce-tx.js';
 import { PaymentMethodsController, PosController } from './pos.controller.js';
+import { PaymentsController } from './payments.controller.js';
+import { PaymentsService } from './payments.service.js';
 import { PosService } from './pos.service.js';
+import { SaleCancellationService } from './sale-cancellation.service.js';
 import { SalesController } from './sales.controller.js';
 import { SalesService } from './sales.service.js';
 
@@ -29,6 +32,7 @@ import { SalesService } from './sales.service.js';
     PosController,
     PaymentMethodsController,
     SalesController,
+    PaymentsController,
   ],
   providers: [
     CommerceTx,
@@ -38,6 +42,8 @@ import { SalesService } from './sales.service.js';
     CashReportService,
     PosService,
     SalesService,
+    SaleCancellationService,
+    PaymentsService,
   ],
 })
 export class SalesModule {}

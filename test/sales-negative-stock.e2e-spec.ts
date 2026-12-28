@@ -29,7 +29,7 @@ import {
 } from './support/sales.js';
 
 // Existencias negativas por ventas del POS (design §12; criterios 14, 15 y
-// 16 con N3 en e2e, RF-53). N9 y N10 (cancelación) van en sales-cancel.
+// 16 con N3, N9 y N10 en e2e, RF-53).
 describe('Ventas: existencias negativas (e2e)', () => {
   let app: INestApplication<App>;
   let server: App;
@@ -244,6 +244,53 @@ describe('Ventas: existencias negativas (e2e)', () => {
       .expect(409);
     expect(sent.body.errorCode).toBe('insufficient_stock');
     expect(await onHand(prisma, org.id, v.id, warehouseId)).toBe('-2.000');
+  });
+
+  const cancel = (saleId: string) =>
+    post(`/sales/${saleId}/cancel`)
+      .set('Idempotency-Key', newKey())
+      .send({ reason: 'Devolución' })
+      .expect(200);
+  const cancellationCost = async (saleId: string) =>
+    (
+      await prisma.inventoryMovement.findFirstOrThrow({
+        where: { saleId, type: 'sale_cancellation' },
+      })
+    ).unitCost?.toFixed(4) ?? null;
+
+  it('N9: 8 a 12.0000 + cancelación de una venta de 2 a 12.0000 → 10 a 12.0000', async () => {
+    const v = await createSellable(server, adminToken, pza, { price: '10.00' });
+    await stockIn(server, adminToken, warehouseId, [
+      { variantId: v.id, quantity: '10', unitCost: '12.0000' },
+    ]);
+    const sale = await sell(v.id, '2', '20.00').expect(201);
+    expect(await onHand(prisma, org.id, v.id, warehouseId)).toBe('8.000');
+    await cancel(sale.body.id);
+    expect(await onHand(prisma, org.id, v.id, warehouseId)).toBe('10.000');
+    expect(await average(v.id)).toBe('12.0000');
+    expect(await cancellationCost(sale.body.id)).toBe('12.0000');
+  });
+
+  it('N10: 3 a 15.0000 + cancelación de la venta N1 (2 sin costo) → 5, sin costo, promedio 15.0000', async () => {
+    const v = await createSellable(server, adminToken, pza, { price: '10.00' });
+    const sale = await sell(v.id, '2', '20.00').expect(201);
+    await adjust(
+      'correction',
+      [
+        {
+          variantId: v.id,
+          quantity: '5',
+          direction: 'inbound',
+          unitCost: '15.0000',
+        },
+      ],
+      200,
+    );
+    expect(await onHand(prisma, org.id, v.id, warehouseId)).toBe('3.000');
+    await cancel(sale.body.id);
+    expect(await onHand(prisma, org.id, v.id, warehouseId)).toBe('5.000');
+    expect(await average(v.id)).toBe('15.0000');
+    expect(await cancellationCost(sale.body.id)).toBeNull();
   });
 
   it('criterio 15: con allow_negative_stock apagado → 409 insufficient_stock con la partida y nada guardado', async () => {
