@@ -9,6 +9,7 @@ import { SequencesService } from '../catalog/sequences.service.js';
 import {
   adjustmentItemProblem,
   adjustmentMovement,
+  keepPreviousCosts,
   planCount,
   type AdjustmentReason,
   type StockDirection,
@@ -180,19 +181,34 @@ export class AdjustmentsService {
     });
   }
 
-  /** Reemplaza el borrador completo (las partidas se borran y se insertan 1…n). */
+  /**
+   * Reemplaza el borrador completo (las partidas se borran y se insertan 1…n).
+   * Sin `inventory.read_costs`, las partidas conservan el costo previo de su
+   * variante (NIT-1) y los motivos se revisan ya con ese costo.
+   */
   update(
     actor: AuthUser,
     id: string,
-    dto: AdjustmentDto,
+    body: AdjustmentDto,
     context: RequestContext,
   ): Promise<AdjustmentDetail> {
-    this.checkItems(actor, dto);
+    const hiddenCosts = !showCosts(actor);
+    if (hiddenCosts) {
+      this.checkCostPermission(actor, body);
+    } else {
+      this.checkItems(actor, body);
+    }
     return this.inventoryTx.write(async (tx) => {
       const organizationId = actor.organizationId;
       const adjustment = await this.lockDocument(tx, actor, id);
       if (adjustment.status !== 'draft') {
         throw invalidDocumentState(adjustment.status);
+      }
+      const dto = hiddenCosts
+        ? await this.withPreviousCosts(tx, organizationId, adjustment.id, body)
+        : body;
+      if (hiddenCosts) {
+        this.checkRules(dto);
       }
       const warehouseId = await this.validateDraft(tx, actor, dto);
       await tx.stockAdjustmentItem.deleteMany({
@@ -424,12 +440,22 @@ export class AdjustmentsService {
 
   /** 403 si trae costo sin `inventory.read_costs`; 400 si una partida no cumple su motivo. */
   private checkItems(actor: AuthUser, dto: AdjustmentDto): void {
+    this.checkCostPermission(actor, dto);
+    this.checkRules(dto);
+  }
+
+  /** 403 `permission_denied` si alguna partida trae costo sin `inventory.read_costs`. */
+  private checkCostPermission(actor: AuthUser, dto: AdjustmentDto): void {
     if (dto.items.some((item) => item.unitCost != null)) {
       this.inventoryTx.requirePermission(
         actor,
         PERMISSIONS.INVENTORY_READ_COSTS,
       );
     }
+  }
+
+  /** 400 `validation_failed` si una partida no cumple su motivo. */
+  private checkRules(dto: AdjustmentDto): void {
     dto.items.forEach((item, index) => {
       const problem = adjustmentItemProblem(dto.reason, item, index + 1);
       if (problem) {
@@ -468,6 +494,28 @@ export class AdjustmentsService {
       })),
     );
     return warehouse.id;
+  }
+
+  /** El cuerpo con el costo guardado de cada variante en las partidas que no lo traen (NIT-1). */
+  private async withPreviousCosts(
+    tx: Tx,
+    organizationId: string,
+    adjustmentId: string,
+    dto: AdjustmentDto,
+  ): Promise<AdjustmentDto> {
+    const previous = await tx.stockAdjustmentItem.findMany({
+      where: { organizationId, adjustmentId, unitCost: { not: null } },
+      select: { variantId: true, unitCost: true },
+    });
+    const costs = new Map(
+      previous.map((item) => [item.variantId, item.unitCost!.toString()]),
+    );
+    return {
+      warehouseId: dto.warehouseId,
+      reason: dto.reason,
+      notes: dto.notes,
+      items: keepPreviousCosts(dto.reason, dto.items, costs),
+    };
   }
 
   private itemsData(

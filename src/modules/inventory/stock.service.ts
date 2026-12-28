@@ -232,21 +232,30 @@ export class StockService {
       ...(createdAt ? { createdAt } : {}),
       ...(query.types ? { type: { in: query.types } } : {}),
     };
-    const [rows, total, balance] = await Promise.all([
-      this.prisma.inventoryMovement.findMany({
-        where,
-        include: {
-          createdBy: ACTOR_SELECT,
-          adjustment: { select: { id: true, folio: true } },
-          transfer: { select: { id: true, folio: true } },
-        },
-        orderBy: { sequence: query.order },
-        skip: (query.page - 1) * query.pageSize,
-        take: query.pageSize,
+    // Renglones, total y saldo de la misma instantánea (NIT-2): el último
+    // renglón coincide con `balance` aunque otra operación escriba en medio.
+    const { rows, total, balance } = await this.inventoryTx.snapshot(
+      async (tx) => ({
+        rows: await tx.inventoryMovement.findMany({
+          where,
+          include: {
+            createdBy: ACTOR_SELECT,
+            adjustment: { select: { id: true, folio: true } },
+            transfer: { select: { id: true, folio: true } },
+          },
+          orderBy: { sequence: query.order },
+          skip: (query.page - 1) * query.pageSize,
+          take: query.pageSize,
+        }),
+        total: await tx.inventoryMovement.count({ where }),
+        balance: await this.findBalance(
+          tx,
+          organizationId,
+          variant.id,
+          warehouse.id,
+        ),
       }),
-      this.prisma.inventoryMovement.count({ where }),
-      this.findBalance(this.prisma, organizationId, variant.id, warehouse.id),
-    ]);
+    );
     const parts = variantParts(variant);
     const precision = parts.unit.precision;
     const show = showCosts(actor);

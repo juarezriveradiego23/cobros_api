@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import type { PrismaClient } from '../src/generated/prisma/client.js';
+import type { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
 import type {
   AdjustmentDetail,
   OperationResult,
@@ -401,6 +401,148 @@ describe('Inventario: permisos (e2e)', () => {
     await call(
       'post',
       `/inventory/adjustments/${draft.body.id}/cancel`,
+      token,
+    ).expect(200);
+  });
+
+  it('NIT-1: un rol sin inventory.read_costs edita borradores con costo ajeno y el costo se conserva', async () => {
+    const role = await prisma.role.create({
+      data: {
+        organizationId: org.id,
+        code: 'conteo_sin_costo',
+        name: 'Conteos sin costo',
+      },
+    });
+    const permissions = await prisma.permission.findMany({
+      where: { code: { in: ['inventory.read', 'inventory.adjust'] } },
+      select: { id: true },
+    });
+    await prisma.rolePermission.createMany({
+      data: permissions.map((p) => ({
+        organizationId: org.id,
+        roleId: role.id,
+        permissionId: p.id,
+      })),
+    });
+    const user = await createUser(prisma, { organization: org, roles: [] });
+    await prisma.userRole.create({
+      data: { organizationId: org.id, userId: user.id, roleId: role.id },
+    });
+    const token = await tokenFor(server, org, user);
+    const [v1, v2] = await Promise.all([
+      createVariantFor(server, adminToken, pza),
+      createVariantFor(server, adminToken, pza),
+    ]);
+    const storedItems = (id: string) =>
+      prisma.stockAdjustmentItem.findMany({
+        where: { adjustmentId: id },
+        orderBy: { lineNumber: 'asc' },
+      });
+    const cost = (value: Prisma.Decimal | null) => value?.toFixed(4) ?? null;
+
+    // Conteo con costo capturado por el admin; el rol a la medida cambia la cantidad.
+    const count = await call('post', '/inventory/adjustments', adminToken)
+      .send({
+        warehouseId: principal,
+        reason: 'physical_count',
+        items: [
+          { variantId: v1.id, countedQuantity: '5', unitCost: '7.2500' },
+          { variantId: v2.id, countedQuantity: '2', unitCost: '4.0000' },
+        ],
+      })
+      .expect(201);
+    const edited = await call(
+      'put',
+      `/inventory/adjustments/${count.body.id}`,
+      token,
+    )
+      .send({
+        warehouseId: principal,
+        reason: 'physical_count',
+        // Partidas en otro orden y una variante en mayúsculas.
+        items: [
+          { variantId: v2.id.toUpperCase(), countedQuantity: '3' },
+          { variantId: v1.id, countedQuantity: '6' },
+        ],
+      })
+      .expect(200);
+    expect(costKeysIn(edited.body).size).toBe(0);
+    const counted = await storedItems(count.body.id);
+    expect(
+      counted.map((item) => [
+        item.variantId,
+        item.countedQuantity?.toFixed(3),
+        cost(item.unitCost),
+      ]),
+    ).toEqual([
+      [v2.id, '3.000', '4.0000'],
+      [v1.id, '6.000', '7.2500'],
+    ]);
+    // Al aplicar, la entrada usa el costo conservado.
+    const applied = await call(
+      'post',
+      `/inventory/adjustments/${count.body.id}/apply`,
+      adminToken,
+    )
+      .set('Idempotency-Key', newKey())
+      .expect(200);
+    const movements = (applied.body as OperationResult<AdjustmentDetail>)
+      .movements;
+    expect(
+      movements.map((m) => [m.variantId, m.quantity, m.unitCost]),
+    ).toEqual([
+      [v2.id, '3', '4.0000'],
+      [v1.id, '6', '7.2500'],
+    ]);
+
+    // Existencia inicial: antes respondía 400 (exige costo) al guardar sin él.
+    const initial = await call('post', '/inventory/adjustments', adminToken)
+      .send({
+        warehouseId: principal,
+        reason: 'initial_stock',
+        items: [{ variantId: v1.id, quantity: '1', unitCost: '8.0000' }],
+      })
+      .expect(201);
+    await call('put', `/inventory/adjustments/${initial.body.id}`, token)
+      .send({
+        warehouseId: principal,
+        reason: 'initial_stock',
+        items: [{ variantId: v1.id, quantity: '2' }],
+      })
+      .expect(200);
+    expect(
+      (await storedItems(initial.body.id)).map((item) => [
+        item.quantity?.toFixed(3),
+        cost(item.unitCost),
+      ]),
+    ).toEqual([['2.000', '8.0000']]);
+    // Una variante nueva sin costo sigue sin poder guardarse como existencia inicial.
+    const missing = await call(
+      'put',
+      `/inventory/adjustments/${initial.body.id}`,
+      token,
+    )
+      .send({
+        warehouseId: principal,
+        reason: 'initial_stock',
+        items: [{ variantId: v2.id, quantity: '2' }],
+      })
+      .expect(400);
+    expect(missing.body.errorCode).toBe('validation_failed');
+    // Un motivo que no admite costo lo descarta en lugar de responder 400.
+    await call('put', `/inventory/adjustments/${initial.body.id}`, token)
+      .send({
+        warehouseId: principal,
+        reason: 'damage',
+        items: [{ variantId: v1.id, quantity: '1' }],
+      })
+      .expect(200);
+    expect(
+      (await storedItems(initial.body.id)).map((item) => cost(item.unitCost)),
+    ).toEqual([null]);
+    await call(
+      'post',
+      `/inventory/adjustments/${initial.body.id}/cancel`,
       token,
     ).expect(200);
   });

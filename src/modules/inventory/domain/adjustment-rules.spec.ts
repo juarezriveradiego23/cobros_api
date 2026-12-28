@@ -2,6 +2,8 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import {
   adjustmentItemProblem,
   adjustmentMovement,
+  admitsUnitCost,
+  keepPreviousCosts,
   planCount,
 } from './adjustment-rules.js';
 
@@ -151,6 +153,77 @@ describe('adjustmentItemProblem (tabla de motivos de §5.5)', () => {
         ),
       ).toBe('Partida 6: una corrección de salida no admite unitCost');
     });
+  });
+});
+
+describe('admitsUnitCost', () => {
+  it.each([
+    ['physical_count', undefined, true],
+    ['initial_stock', undefined, true],
+    ['correction', 'inbound', true],
+    ['correction', 'outbound', false],
+    ['shrinkage', undefined, false],
+    ['damage', undefined, false],
+    ['expiry', undefined, false],
+  ] as const)('%s %s → %s', (reason, direction, expected) => {
+    expect(admitsUnitCost(reason, direction)).toBe(expected);
+  });
+});
+
+describe('keepPreviousCosts (NIT-1)', () => {
+  const A = '0190d0c0-0000-7000-8000-00000000000a';
+  const B = '0190d0c0-0000-7000-8000-00000000000b';
+  const previous = new Map([[A, '12.5']]);
+
+  it('la partida sin unitCost conserva el costo previo de su variante (sin importar mayúsculas)', () => {
+    expect(
+      keepPreviousCosts(
+        'physical_count',
+        [
+          { variantId: A.toUpperCase(), countedQuantity: '8' },
+          { variantId: B, countedQuantity: '1' },
+        ],
+        previous,
+      ),
+    ).toEqual([
+      { variantId: A.toUpperCase(), countedQuantity: '8', unitCost: '12.5' },
+      { variantId: B, countedQuantity: '1' },
+    ]);
+  });
+
+  it('cubre initial_stock y la corrección de entrada; null cuenta como ausente', () => {
+    expect(
+      keepPreviousCosts(
+        'initial_stock',
+        [{ variantId: A, quantity: '1', unitCost: null }],
+        previous,
+      ),
+    ).toEqual([{ variantId: A, quantity: '1', unitCost: '12.5' }]);
+    expect(
+      keepPreviousCosts(
+        'correction',
+        [{ variantId: A, quantity: '1', direction: 'inbound' }],
+        previous,
+      ),
+    ).toEqual([
+      { variantId: A, quantity: '1', direction: 'inbound', unitCost: '12.5' },
+    ]);
+  });
+
+  it('descarta el costo si el motivo o la dirección nuevos no lo admiten', () => {
+    const outbound = { variantId: A, quantity: '1', direction: 'outbound' };
+    expect(keepPreviousCosts('correction', [outbound], previous)).toEqual([
+      outbound,
+    ]);
+    const damage = { variantId: A, quantity: '1' };
+    expect(keepPreviousCosts('damage', [damage], previous)).toEqual([damage]);
+  });
+
+  it('no reemplaza un unitCost que ya trae la partida', () => {
+    const item = { variantId: A, quantity: '1', unitCost: '3' };
+    expect(keepPreviousCosts('initial_stock', [item], previous)).toEqual([
+      item,
+    ]);
   });
 });
 
