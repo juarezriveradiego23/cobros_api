@@ -83,3 +83,134 @@ export async function insertBareSale(
   });
   return sale.id;
 }
+
+const PAYMENT_METHODS = [
+  { code: 'cash', name: 'Efectivo', sortOrder: 1 },
+  { code: 'card', name: 'Tarjeta', sortOrder: 2 },
+  { code: 'transfer', name: 'Transferencia', sortOrder: 3 },
+] as const;
+
+/**
+ * Formas de pago de la organización (Efectivo, Tarjeta, Transferencia), como
+ * las siembra el seed. Idempotente.
+ */
+export async function createPaymentMethods(
+  prisma: PrismaClient,
+  org: TestOrganization,
+): Promise<void> {
+  await prisma.paymentMethod.createMany({
+    data: PAYMENT_METHODS.map((method) => ({
+      organizationId: org.id,
+      ...method,
+    })),
+    skipDuplicates: true,
+  });
+}
+
+/**
+ * Caja directa en la BD. Sin `warehouseId` usa el almacén predeterminado de
+ * `org.branchId`.
+ */
+export async function createCashRegister(
+  prisma: PrismaClient,
+  org: TestOrganization,
+  options: { warehouseId?: string; code?: string; name?: string } = {},
+): Promise<{ id: string; code: string; warehouseId: string }> {
+  const warehouseId =
+    options.warehouseId ??
+    (
+      await prisma.warehouse.findFirstOrThrow({
+        where: {
+          organizationId: org.id,
+          branchId: org.branchId,
+          isDefault: true,
+        },
+        select: { id: true },
+      })
+    ).id;
+  return prisma.cashRegister.create({
+    data: {
+      organizationId: org.id,
+      code: options.code ?? `caja-${uniqueSuffix()}`,
+      name: options.name ?? 'Caja de prueba',
+      branchId: org.branchId,
+      warehouseId,
+    },
+    select: { id: true, code: true, warehouseId: true },
+  });
+}
+
+/** `POST /cash-sessions` que debe responder 201; devuelve la sesión. */
+export async function openSession(
+  server: App,
+  token: string,
+  cashRegisterId: string,
+  openingFloat = '0.00',
+  key = newKey(),
+): Promise<{ id: string } & Record<string, unknown>> {
+  const res = await request(server)
+    .post('/api/v1/cash-sessions')
+    .set(bearer(token))
+    .set('Idempotency-Key', key)
+    .send({ cashRegisterId, openingFloat });
+  if (res.status !== 201) {
+    throw new Error(
+      `openSession esperaba 201 y recibió ${res.status}: ${JSON.stringify(res.body)}`,
+    );
+  }
+  return res.body as { id: string } & Record<string, unknown>;
+}
+
+export interface SaleBodyItem {
+  variantId: string;
+  quantity: string;
+  discount?: { type: 'percent' | 'amount'; value: string };
+}
+
+export interface SaleBodyPayment {
+  method: 'cash' | 'card' | 'transfer';
+  amount: string;
+  reference?: string;
+}
+
+/** Cuerpo de `POST /sales`; `extra` agrega `globalDiscount`, `supervisor`, `clientCreatedAt`, … */
+export function saleBody(
+  items: SaleBodyItem[],
+  payments: SaleBodyPayment[],
+  expectedTotal: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return { items, payments, expectedTotal, ...extra };
+}
+
+/** `POST /sales` con `Idempotency-Key`; devuelve la respuesta sin comprobarla. */
+export function confirmSale(
+  server: App,
+  token: string,
+  body: Record<string, unknown>,
+  key = newKey(),
+) {
+  return request(server)
+    .post('/api/v1/sales')
+    .set(bearer(token))
+    .set('Idempotency-Key', key)
+    .send(body);
+}
+
+/** `PUT /variants/:id/price` que debe responder 200 (precio con IVA incluido). */
+export async function priceVariant(
+  server: App,
+  token: string,
+  variantId: string,
+  price: string,
+): Promise<void> {
+  const res = await request(server)
+    .put(`/api/v1/variants/${variantId}/price`)
+    .set(bearer(token))
+    .send({ price });
+  if (res.status !== 200) {
+    throw new Error(
+      `priceVariant esperaba 200 y recibió ${res.status}: ${JSON.stringify(res.body)}`,
+    );
+  }
+}

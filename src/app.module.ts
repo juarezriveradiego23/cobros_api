@@ -25,6 +25,7 @@ import { PermissionsGuard } from './modules/authz/permissions.guard.js';
 import { PinChangeGuard } from './modules/authz/pin-change.guard.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { RolesModule } from './modules/roles/roles.module.js';
+import { SalesModule } from './modules/sales/sales.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { QueuesModule } from './queues/queues.module.js';
 import { RedisModule } from './redis/redis.module.js';
@@ -99,6 +100,7 @@ import { createStorageOptions } from './storage/storage.config.js';
     BranchesModule,
     CatalogModule,
     InventoryModule,
+    SalesModule,
     HealthModule,
   ],
   // Los guards globales van aquí y en este orden (Nest respeta el orden de
