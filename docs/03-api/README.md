@@ -10,6 +10,9 @@
 - [Inventario](inventario.md): almacenes, existencias, buscador de variantes, kardex, mínimos, ajustes y
   transferencias; cantidades y costos como texto, costos ocultos, idempotencia con `Idempotency-Key`, `errorCode`
   del inventario y ejemplos con curl contra `demo-b`.
+- [Ventas, pagos y caja](ventas-y-caja.md): POS (ajustes, formas de pago, búsqueda y cotización), ventas,
+  cancelación, transferencias por verificar, cajas, sesiones, efectivo, cortes, datos del ticket, autorización de
+  supervisor, idempotencia, `errorCode` y ejemplos con curl contra `demo-b`.
 
 ## Rutas
 
@@ -35,7 +38,8 @@
 - Todas las rutas piden `Authorization: Bearer` salvo `health`, `auth/login`, `auth/refresh` y `auth/logout`.
 - Logs estructurados con pino (`nestjs-pino`). En development se muestran con `pino-pretty`;
   en otros entornos, JSON. Las cabeceras `authorization`, `cookie` y `set-cookie` se ocultan, igual que
-  los campos `pin`, `currentPin`, `newPin`, `temporaryPin`, `refreshToken` y `accessToken` de los cuerpos.
+  los campos `pin`, `currentPin`, `newPin`, `temporaryPin`, `refreshToken` y `accessToken` de los cuerpos, el PIN
+  del supervisor (`supervisor.pin`) y las referencias de pago (`payments[*].reference`, `reference`).
 
 ## Health check
 

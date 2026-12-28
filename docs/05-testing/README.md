@@ -74,6 +74,17 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
   almacén), `onHand(prisma, org, variant, warehouse)` (`"5.000"` o `null` sin fila), `newKey()` (UUID para
   `Idempotency-Key`) y `expectReconciled(prisma, orgId)` (la conciliación no encuentra diferencias). Cada archivo
   e2e del inventario crea sus organizaciones y llama `expectReconciled` en `afterAll`.
+- `test/support/sales.ts`: `createCashRegister(prisma, org, { warehouseId?, code?, name? })` (caja directa en la BD,
+  con el almacén predeterminado si no se indica), `openSession(server, token, cashRegisterId, openingFloat?, key?)`
+  (`POST /cash-sessions` que debe dar 201), `createSellable(server, token, unitId, { price?, taxProfile?, name?, sku?,
+  barcodes? })` (producto de una variante con precio), `priceVariant()`, `saleBody(items, payments, expectedTotal,
+  extra?)`, `confirmSale(server, token, body, key?)` (`POST /sales` sin comprobar la respuesta),
+  `commerceCounts(prisma, orgId)` (ventas, partidas, pagos, eventos, movimientos de efectivo e inventario, claves y
+  Σ de los folios, para comprobar que nada se guardó), `createPaymentMethods()` e `insertBareSale()` (venta mínima en
+  la BD para llamar al ledger directo). `createOrganization()` ya siembra las formas de pago (como el seed) pero deja
+  `allow_negative_stock` apagado: la prueba que lo necesita lo enciende con `prisma.organization.update`. Los
+  supervisores son usuarios de `createUser`, nunca `admin` de `demo`. Cada archivo que mueve existencias llama
+  `expectReconciled` en `afterAll`.
 - **Logs capturados (`LOG_SINK`).** `createTestApp({ logSink: { stream, level: 'trace' } })` manda la salida
   real de pino a un `Writable` en memoria (`src/common/log-sink.ts`). Lo usa `logs.e2e-spec.ts` para comprobar
   que los logs no tienen PIN, tokens ni cookies. En ejecución normal el sink es `null` y nada cambia.
@@ -83,8 +94,8 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
 | `auth.e2e-spec.ts` | Login, bloqueo (también con 10 intentos en paralelo), refresh rotativo y reutilización, cookie web y CSRF, logout, cambio y restablecimiento de PIN |
 | `users.e2e-spec.ts` | Permisos del Cajero, alta/edición/baja/reactivación/restablecimiento, anti-escalada, `last_admin`, 409 por restricción y 400 por id inválido |
 | `tenancy.e2e-spec.ts` | Aislamiento entre dos organizaciones (404, 400 `invalid_role`/`invalid_branch`, roles y sucursales) |
-| `seed.e2e-spec.ts` | El seed es idempotente (también con `demo-b`): mismos conteos (también de saldos, movimientos y ajustes), `max(updated_at)` del catálogo y de `inventories` igual, el admin de `demo` sin cambios, unidades y catálogo de ejemplo con su desglose, catálogos de `demo` y `demo-b` disjuntos, EAN-13 válidos, matriz de roles igual a `ROLE_MATRIX`, existencias de ejemplo por movimientos con una fila bajo mínimo en cada organización y conciliación vacía |
-| `qa-users.e2e-spec.ts` | Usuarios QA de `demo-b`: dos corridas sin cambios, login de los tres, restablecimiento de bloqueados y de PIN distinto, `demo` intacto y error con `'demo'`; existencias de ejemplo idempotentes (`DEMOB-SEM-1K` a 72.0000), un solo ajuste inicial tras `seed()` con `demo-b` y conciliación vacía |
+| `seed.e2e-spec.ts` | El seed es idempotente (también con `demo-b`): mismos conteos (también de saldos, movimientos, ajustes, formas de pago y cajas), `max(updated_at)` del catálogo, de `inventories`, `payment_methods`, `cash_registers`, `permissions`, `organizations` y `branches` igual; formas de pago, `caja-1`, datos del ticket y `allow_negative_stock` en `demo` y `demo-b`; `seedPosSample` no pisa datos del ticket editados ni una `caja-1` existente; el admin de `demo` sin cambios, unidades y catálogo de ejemplo con su desglose, catálogos de `demo` y `demo-b` disjuntos, EAN-13 válidos, matriz de roles igual a `ROLE_MATRIX`, existencias de ejemplo por movimientos con una fila bajo mínimo en cada organización y conciliación vacía |
+| `qa-users.e2e-spec.ts` | Usuarios QA de `demo-b` (con `qa-gerente`): dos corridas sin cambios, login de los cuatro, ejemplo del POS de `demo-b` sin cambios en la segunda corrida, restablecimiento de bloqueados y de PIN distinto, `demo` intacto y error con `'demo'`; existencias de ejemplo idempotentes (`DEMOB-SEM-1K` a 72.0000), un solo ajuste inicial tras `seed()` con `demo-b` y conciliación vacía |
 | `catalog-permissions.e2e-spec.ts` | 401 sin token en todas las rutas del catálogo; Cajero solo lee (403 en escrituras, también subir imagen); Almacenista sin precio, perfil ni desactivar; Gerente edita a un Almacenista |
 | `catalog-tenancy.e2e-spec.ts` | Aislamiento del catálogo entre organizaciones (404 en productos, variantes, códigos e imágenes; 400 `invalid_*`); mismo SKU y código en otra organización |
 | `catalog-products.e2e-spec.ts` | Alta, variantes y orden, nombres por defecto, validación, listado y búsqueda, secuencias de SKU y códigos en paralelo |
@@ -94,7 +105,7 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
 | `catalog-tx.e2e-spec.ts` | Interbloqueo real → 409 `concurrent_update` |
 | `catalog-images.e2e-spec.ts` | Imágenes con `InMemoryDisk`: JPEG/PNG/WebP, 415, 413, 409 y 400 sin fila ni objeto, contenido con `ETag` y 304, reordenar, principal y quitar |
 | `storage-s3.e2e-spec.ts` | MinIO real: ida y vuelta, GET anónimo 403, almacenamiento caído → 503 con el catálogo respondiendo, logs sin credenciales S3, firmas ni tokens |
-| `logs.e2e-spec.ts` | Logs sin secretos, también al aplicar un ajuste y recibir una transferencia |
+| `logs.e2e-spec.ts` | Logs sin secretos, también al aplicar un ajuste y recibir una transferencia, y en una venta con supervisor y referencias de tarjeta y transferencia, un PIN de supervisor incorrecto y una cancelación con supervisor desde el navegador (sin PIN, tokens, cookie ni referencias completas) |
 | `inventory-ledger.e2e-spec.ts` | `InventoryLedgerService` en una transacción ajena: rollback sin movimientos, confirmación, `lines: []`, `purchase_receipt` recalcula el promedio, reservas, trigger del libro, ids en mayúsculas |
 | `inventory-warehouses.e2e-spec.ts` | Almacenes: alta, código repetido, predeterminado, inactivos, desactivar con existencia/transferencias/predeterminado, reactivar, idempotencia |
 | `inventory-adjustments.e2e-spec.ts` | Ajustes: costo promedio por la API, precisión, conteo, existencia inicial, estados y auditoría, negativos, idempotencia de aplicar, costo sin permiso |
@@ -104,12 +115,24 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
 | `inventory-permissions.e2e-spec.ts` | 401 sin token en las 25 rutas; Cajero lee sin costos y 403 en escrituras; Almacenista opera ajustes, transferencias y costos sin almacenes; rol sin `inventory.read_costs` con `unitCost` → 403; Gerente edita a un Almacenista; preflight CORS con `Idempotency-Key` |
 | `inventory-tenancy.e2e-spec.ts` | Aislamiento del inventario: 404 en documentos, kardex, existencias y almacenes de otra organización; mínimo cruzado sin fila nueva; 400 con ids ajenos en cuerpos; listados sin ids ajenos |
 | `inventory-concurrency.e2e-spec.ts` | Dos salidas de 4 con existencia 5 (ajustes y envíos); idempotencia seguida y en paralelo en aplicar y recibir; orden inverso de partidas sin `concurrent_update`; cambio de predeterminado frente a un envío (sondeo de `pg_stat_activity`) |
+| `cash-sessions.e2e-spec.ts` | Cajas (CRUD, código repetido, sucursal y almacén ajenos, desactivar con sesión, reactivar con el almacén inactivo, `warehouse_in_use`); abrir (aperturas simultáneas, mismo usuario en dos cajas, caja inactiva o ajena), movimientos, cierre propio y ajeno con y sin motivo, corte preliminar y definitivo, idempotencia de abrir, cerrar y movimientos; AC-008 con el ejemplo de RF-11 (esperado 600.00, diferencia −10.00) |
+| `pos.e2e-spec.ts` | Ajustes del POS y formas de pago; búsqueda (sin precio, existencia del almacén de la sesión, paginación, 61 caracteres → 400); por código de barras y SKU, inactiva o fuera de formato → 404; sin sesión → 409; cotización del caso A sin filas escritas, variante ajena → 400 con `line`, sin fila de saldo → `onHand "0.000"` |
+| `sales-confirm.e2e-spec.ts` | Caso A guardado (partidas, desglose, Σ = 252.40), `total_mismatch` sin nada guardado ni hueco de folio, pago combinado con cambio, errores de pago, kardex con la venta, idempotencia en serie y en paralelo, sin sesión, historia tras cambiar precio y nombres, forma de pago desactivada |
+| `sales-discounts.e2e-spec.ts` | Límite y autorización (casos B, D, K), supervisor con PIN correcto e incorrecto, bloqueo tras 5 fallos (login 401), cajero como supervisor sin contar intento, Gerente con 30 % |
+| `sales-negative-stock.e2e-spec.ts` | Venta sin existencia con el flag encendido (N1, `isNegative`, `negative=true`) y apagado (409), N3, N9, N10, existencia inicial tras vender, ajuste y envío sobre negativo → 409 |
+| `sales-list.e2e-spec.ts` | Filtros de `GET /sales` y de `GET /payments/pending-transfers` (cada uno, combinados, orden, folio en minúsculas, inválidos → 400) |
+| `sales-cancel.e2e-spec.ts` | Cancelar con Gerente y con supervisor, sin motivo, ya cancelada, sesión cerrada, efectos en efectivo, tarjeta y transferencias, idempotencia |
+| `payments-verify.e2e-spec.ts` | Verificar y rechazar transferencias, filtro de pago rechazado, verificar dos veces → 409, eventos y auditoría |
+| `ticket-settings.e2e-spec.ts` | Datos del ticket: edición, auditoría, límites, sucursal ajena, permisos y datos vigentes en el detalle y el corte |
+| `sales-permissions.e2e-spec.ts` | 401 sin token en las 28 rutas nuevas; Almacenista 403 al abrir caja, vender, listar ventas y ver cortes; Cajero 403 al cancelar sin supervisor, verificar, cerrar o ver la sesión ajena y en cajas y ticket; Gerente 403 en cajas y ticket; Cajero no ve ventas ajenas (404) y el Gerente sí; `includeInactive` por rol |
+| `sales-tenancy.e2e-spec.ts` | Aislamiento: 404 en venta, cancelación, sesión, corte, cierre, movimientos, caja, pago y sucursal del ticket de otra organización; 400 con variante, caja, sucursal o almacén ajenos en cuerpos; supervisor de otra organización → 403 sin contar intento; listados sin ids ajenos |
+| `sales-concurrency.e2e-spec.ts` | 20 repeticiones de dos ventas contra el cierre de la sesión (cada venta en el esperado guardado o 409 sin guardar nada); dos cajas de la misma sucursal con folios consecutivos y una venta fallida sin hueco |
 | `throttle.e2e-spec.ts` | 429 con `Retry-After` en login y refresh |
 | `refresh-token-store.e2e-spec.ts` | Almacén de refresh sobre PostgreSQL (uso único, revocación) |
 | `health.e2e-spec.ts` | Health check |
 
 Después de `npm run test:e2e`, la base de desarrollo `cobros` no debe tener filas nuevas: se puede comprobar
-contando `inventory_movements` y `stock_adjustments` antes y después.
+contando `inventory_movements`, `stock_adjustments`, `sales` y `cash_sessions` antes y después.
 
 ## Seed en desarrollo
 
@@ -156,28 +179,31 @@ organización **`demo-b`**, nunca `admin` de `demo`.
 | --- | --- | --- | --- |
 | `qa-admin` | Administrador (`admin`) | `QA-ADM` | `QA_ADMIN_PIN` |
 | `qa-cajero` | Cajero (`cashier`) | `QA-CAJ` | `QA_CASHIER_PIN` |
+| `qa-gerente` | Gerente (`manager`) | `QA-GER` | `QA_GERENTE_PIN` |
 | `qa-almacen` | Almacenista (`warehouse_keeper`) | `QA-ALM` | `QA_WAREHOUSE_PIN` |
 
 ```bash
 npm run db:seed:qa
 ```
 
-- `db:seed:qa` (`jiti prisma/seed-qa.ts`) lee `DATABASE_URL`, `SEED_ADMIN_PIN` y las tres `QA_*_PIN` de `.env`
+- `db:seed:qa` (`jiti prisma/seed-qa.ts`) lee `DATABASE_URL`, `SEED_ADMIN_PIN` y las cuatro `QA_*_PIN` de `.env`
   (cada PIN debe cumplir la política) y **no corre con `NODE_ENV=production`**.
 - En una transacción asegura los permisos, la organización `demo-b` (con su admin, roles y unidades), su
-  catálogo y sus existencias de ejemplo (en `principal`, por movimientos; una segunda corrida no las duplica), y
-  luego los tres usuarios con `mustChangePin = false`:
+  catálogo, sus existencias de ejemplo (en `principal`, por movimientos; una segunda corrida no las duplica) y su
+  ejemplo del POS (formas de pago, `caja-1`, datos del ticket y `allow_negative_stock`), y luego los cuatro usuarios
+  con `mustChangePin = false`:
   - si no existe, lo crea con el PIN de su variable;
   - si existe y no entra con ese PIN, o está bloqueado, inactivo, con intentos fallidos o con cambio de PIN
     pendiente, lo restablece (cambia el hash y suma 1 a `session_version` solo si el PIN no coincidía);
   - si está bien, no cambia nada.
 - Es idempotente e imprime qué creó o restableció, nunca los PIN. Nunca toca la organización `demo`: si se le
   pide, falla.
-- `.env.example` trae `QA_ADMIN_PIN=482916`, `QA_CASHIER_PIN=593027` y `QA_WAREHOUSE_PIN=604138`, solo para
-  desarrollo.
+- `.env.example` trae `QA_ADMIN_PIN=482916`, `QA_CASHIER_PIN=593027`, `QA_GERENTE_PIN=715283` y
+  `QA_WAREHOUSE_PIN=604138`, solo para desarrollo. El `.env` local debe usar valores propios. `qa-gerente` es el
+  supervisor de las pruebas en vivo (descuentos sobre el límite y cancelaciones del cajero).
 - Se corre solo contra la base de desarrollo local (`cobros` del contenedor en `127.0.0.1:5433`). La e2e usa
   `cobros_test` por su cuenta. La guardia solo mira `NODE_ENV`: contra cualquier otra base (por ejemplo, con
-  un `.env` copiado sin `NODE_ENV=production`) crearía `demo-b`, su catálogo y los tres usuarios con los PIN
+  un `.env` copiado sin `NODE_ENV=production`) crearía `demo-b`, su catálogo y los cuatro usuarios con los PIN
   conocidos de `.env.example`. Revisa `DATABASE_URL` antes de correrlo.
 
 Ejemplo de login:

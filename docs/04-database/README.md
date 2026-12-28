@@ -20,6 +20,7 @@ npm run prisma:studio    # explorador web de datos
 | `auth_rbac`  | Organizaciones, usuarios, roles y auditoría (abajo) |
 | `catalog`    | `CREATE EXTENSION IF NOT EXISTS pg_trgm;` y las tablas del catálogo de productos (abajo) |
 | `inventory`  | Saldos, libro de movimientos, ajustes, transferencias, lotes (sin lógica) e idempotencia; `organizations.allow_negative_stock` y `products.tracks_lots` (abajo) |
+| `pos_sales_cash` | Formas de pago, cajas, sesiones y movimientos de efectivo, ventas, partidas, descuentos, desglose de IVA, pagos y sus eventos, reembolsos e idempotencia comercial; datos del ticket y límite de descuento en `organizations`/`branches`; `inventory_movements.sale_id`; sin `inventories_on_hand_check` (abajo) |
 
 ### Flujo para migraciones con CHECK
 
@@ -143,6 +144,78 @@ reservados); folios `^AJ-[0-9]{6,}$` y `^TR-[0-9]{6,}$`, notas 1–500, fechas a
 dirección según el signo), origen ≠ destino y `quantity = received + shortage` al recibir; `request_hash` de 64
 caracteres hex y documento acorde al tipo de operación.
 
+## Tablas de `pos_sales_cash`
+
+Migración `20261228203606_pos_sales_cash`. Mismas convenciones: PK `uuid` v7, `organization_id`,
+`UNIQUE(organization_id, id)`, FK compuestas `ON DELETE RESTRICT` y `timestamptz(3)`. Importes `Decimal(14, 2)`,
+cantidades `Decimal(13, 3)`, costos `Decimal(14, 4)`, porcentajes `Decimal(5, 2)`, tasas `Decimal(5, 4)`. Ninguna
+tiene ruta de borrado.
+
+| Tabla | Para qué | Restricciones principales |
+| --- | --- | --- |
+| `payment_methods` | Formas de pago por organización (`cash`, `card`, `transfer`), sembradas, con `is_active` y `sort_order` | `payment_methods_org_code_key` |
+| `cash_registers` | Cajas: código, nombre, sucursal y almacén | `cash_registers_org_code_key`; FK `cash_registers_org_branch_fkey` y `cash_registers_org_branch_warehouse_fkey` (el almacén es de la sucursal) |
+| `cash_sessions` | Sesión de caja: cajero, fondo, estado, esperado, contado, diferencia, motivo y notas del cierre | `cash_sessions_one_open_per_register_key` y `cash_sessions_one_open_per_cashier_key` (únicos parciales con `status = 'open'`); `cash_sessions_sale_ref_key` |
+| `cash_movements` | Libro del efectivo, solo inserción: `sale`, `sale_cancellation`, `deposit`, `withdrawal` con monto con signo | `cash_movements_sale_type_key`; FK `cash_movements_sale_session_fkey` (el movimiento de una venta es de la sesión de la venta) |
+| `sales` | Venta: folio, sesión, caja, sucursal, almacén, cajero, totales, límite y autorizador del descuento, cancelación, `operation_id`, `client_created_at`, `device_id` | `sales_org_folio_key`, `sales_org_branch_folio_number_key`, `sales_org_operation_key`; FK `sales_session_fkey` (caja, sucursal, almacén y cajero = los de la sesión) |
+| `sale_items` | Partidas inmutables con fotografía (SKU, nombres, unidad, precio, perfil y tasa), importes y costo de la salida | `sale_items_sale_variant_key`; FK `sale_items_org_variant_fkey` |
+| `sale_discounts` | Descuentos pedidos (de partida o global), tipo, valor y monto | `sale_discounts_one_global_key` |
+| `sale_tax_details` | Desglose de IVA por perfil | `UNIQUE(sale_id, tax_profile)` |
+| `payments` | Pagos: forma, aplicado, entregado, cambio, referencia y estado | `payments_one_cash_key` (un efectivo por venta); FK `payments_org_method_fkey`; `payments_sale_ref_key` |
+| `payment_transactions` | Eventos de cada pago, solo inserción (`captured`, `verified`, `rejected`, `voided`, `cancelled`, `refunded`, `refund_requested`) | índice `(organization_id, payment_id, created_at)` |
+| `refunds` | Reembolsos de una cancelación (efectivo `completed`, transferencia verificada `pending`) | FK `refunds_payment_sale_fkey` |
+| `commerce_operations` | Claves de idempotencia de ventas, caja y pagos: tipo, documento y hash | PK `commerce_operations_pkey` = `(organization_id, operation_id)`; `commerce_operations_sale_kind_key`, `_session_kind_key`, `_cash_movement_key`, `_payment_key` |
+
+Columnas nuevas: `organizations.trade_name`, `ticket_footer`, `ticket_updated_at`, `discount_limit_percent` (10.00);
+`branches.address`, `phone`, `ticket_updated_at`; `inventory_movements.sale_id` (FK
+`inventory_movements_org_sale_fkey`, único `inventory_movements_sale_variant_type_key`). `warehouses` agrega
+`warehouses_org_branch_id_key` para las FK de cajas y sesiones. Enums nuevos: `cash_session_status`,
+`cash_movement_type`, `sale_status`, `sale_origin`, `discount_type`, `discount_scope`, `payment_method_code`,
+`payment_status`, `payment_transaction_type`, `refund_status`, `commerce_operation_kind`; `inventory_movement_type`
+agrega `sale_cancellation`.
+
+Las restricciones que la API traduce (`CONFLICTS` de `src/common/prisma-errors.ts`):
+
+| Restricción | Error de la API |
+| --- | --- |
+| `cash_registers_org_code_key` | 409 `cash_register_code_taken` |
+| `cash_sessions_one_open_per_register_key` | 409 `cash_register_busy` |
+| `cash_sessions_one_open_per_cashier_key` | 409 `cash_session_already_open` |
+| `commerce_operations_pkey`, `sales_org_operation_key` | 409 `idempotency_key_reused` |
+| `commerce_operations_*_key`, `sales_org_folio_key`, `sales_org_branch_folio_number_key`, `inventory_movements_sale_variant_type_key`, `cash_movements_sale_type_key`, `payments_one_cash_key`, `sale_discounts_one_global_key` | 409 `concurrent_update` (log `error`: faltó un bloqueo) |
+| `cash_registers_org_branch_fkey` | 400 `invalid_branch` |
+| `cash_registers_org_branch_warehouse_fkey` | 400 `invalid_warehouse` |
+| `payments_org_method_fkey` | 400 `invalid_payment_method` |
+| `sale_items_sale_variant_key` | 400 `validation_failed` (variantes repetidas) |
+| `sale_items_org_variant_fkey` | 400 `invalid_variant` |
+
+**CHECK manuales** (al final de `migration.sql`):
+- **Cambian**: se quita `inventories_on_hand_check` (existencias negativas por ventas); `sequences_code_check` admite
+  `sale:<branch_id>`; `inventory_movements_quantity_sign_check`, `_cost_check` y `_source_check` agregan
+  `sale_cancellation` (entrada que puede ir sin costo) y exigen `sale_id` en `sale` y `sale_cancellation`.
+- `organizations`: `trade_name` 1–80, `ticket_footer` 1–300 y ≤ 5 renglones, `discount_limit_percent` 0–100;
+  `branches`: `address` 1–200, `phone` `^[0-9 +()-]{1,20}$`.
+- `payment_methods.name` 1–40; `cash_registers`: `code` `^[a-z0-9_-]{1,16}$`, `name` 1–60, `is_active ⇔
+  deactivated_at IS NULL`.
+- `cash_sessions`: fondo y contado 0–9 999 999.99; abierta sin datos de cierre, cerrada con todos y `difference =
+  counted_cash − expected_cash`; motivo obligatorio si cerró otro (1–200), notas 1–500.
+- `cash_movements`: monto ≠ 0, positivo en `sale`/`deposit` y negativo en `sale_cancellation`/`withdrawal`; las de
+  venta con `sale_id` y sin motivo, las manuales con motivo 1–200.
+- `sales`: folio `^[A-Z0-9-]{2,32}-[0-9]{6,}$`; `subtotal − discount_total = total`, total 0.01–9 999 999.99,
+  `tax_total ≤ total`; 1–200 partidas; `discount_authorized_by` solo con `discount_total > 0`; completada sin datos de
+  cancelación y cancelada con todos (motivo 1–200).
+- `sale_items`: `gross_amount = round(unit_price × quantity, 2)`, `total = bruto − descuentos`, `base + IVA = total`,
+  tasa acorde al perfil.
+- `sale_discounts`: `scope = 'line' ⇔ sale_item_id`, porcentaje 0–100 o monto = valor; `sale_tax_details`: tasa acorde
+  al perfil.
+- `payments`: 1–5 por venta; `tendered = amount + change_amount` y cambio solo en efectivo; referencia prohibida en
+  efectivo, `^[A-Za-z0-9-]{1,32}$` en tarjeta y 1–64 en transferencia; estado acorde a la forma.
+- `payment_transactions` y `refunds`: monto > 0 y motivo 1–200; `commerce_operations`: hash de 64 hex y documento
+  acorde al tipo.
+
+Las sumas que cruzan filas (Σ partidas = total, Σ desglose = total, Σ pagos aplicados = total, esperado = fondo + Σ
+movimientos) las garantiza `SalesService`/`CashSessionsService` en la misma transacción y las prueban las e2e.
+
 ## Seed
 
 `npm run db:seed` (`prisma db seed` → `jiti prisma/seed.ts`) es idempotente: se puede correr varias veces y deja
@@ -170,6 +243,21 @@ aplicado, sin actor, con sus movimientos del ledger y los mínimos de la tabla d
 (`last_movement_seq > 0`), y todas si `principal` falta o está inactivo; una segunda corrida no crea ajustes ni
 consume folios. El resumen imprime `inventario: N con existencia, M saltadas`. `npm run db:seed:qa` siembra las de
 `demo-b` con la misma regla, así que correr los dos seeds en cualquier orden no duplica nada.
+
+Al final, cada organización (`demo`, y `demo-b` con `SEED_EXTRA_ORGANIZATION=true` o con `db:seed:qa`) recibe el
+ejemplo del POS (`src/database/seed/pos-seed.ts`, `seedPosSample`):
+- formas de pago Efectivo, Tarjeta y Transferencia (las tiene **toda** organización que crea el seed; no toca las que
+  existan, aunque estén desactivadas);
+- `allow_negative_stock` encendido (solo si estaba apagado);
+- la caja `caja-1` ("Caja 1") en `matriz` con su almacén predeterminado, si no hay una caja con ese código;
+- datos del ticket de ejemplo solo en los campos vacíos y si nadie los editó (`ticket_updated_at` NULL): `demo`
+  "Abarrotes Demo", pie "¡Gracias por su compra! / Conserve este ticket para cualquier aclaración.", "Av. Juárez 100,
+  Centro, Ciudad de México", "55 1234 5678"; `demo-b` "Ferretería Demo B", "Gracias por su preferencia.", "Calle
+  Morelos 25, Puebla, Pue.", "222 123 4567".
+
+El resumen imprime `POS creado / ya existía / actualizado`. La segunda corrida no escribe nada: mismos conteos y
+`max(updated_at)` de `payment_methods`, `cash_registers`, `permissions`, `organizations` y `branches` (los permisos solo
+se reescriben si cambió su descripción).
 
 `npm run db:seed:qa` crea los usuarios de prueba de `demo-b` (ver `../05-testing/README.md`, "Credenciales de
 prueba").

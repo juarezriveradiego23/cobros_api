@@ -1,6 +1,6 @@
 # Inventario
 
-Reglas que aplica la API en existencias, almacenes, ajustes y transferencias. El contrato HTTP está en
+Reglas que aplica la API en existencias, almacenes, ajustes, transferencias y salidas por venta. El contrato HTTP está en
 [`../03-api/inventario.md`](../03-api/inventario.md) y el diseño interno en
 [`../02-architecture/inventario.md`](../02-architecture/inventario.md).
 
@@ -16,9 +16,10 @@ Reglas que aplica la API en existencias, almacenes, ajustes y transferencias. El
   y que cada transferencia recibida cuadre.
 - Los movimientos de una variante en un almacén se numeran 1, 2, 3… (`sequence`); el kardex sigue ese orden.
 
-Tipos de movimiento: `initial_stock`, `adjustment_in`, `adjustment_out`, `transfer_out`, `transfer_in`. Los
-tipos `sale`, `sale_return`, `purchase_receipt` y `supplier_return` están reservados para ventas y compras; ninguna
-ruta de esta fase los genera.
+Tipos de movimiento: `initial_stock`, `adjustment_in`, `adjustment_out`, `transfer_out`, `transfer_in`, `sale`
+(salida por una venta del POS) y `sale_cancellation` (entrada por la cancelación de una venta). Los dos últimos
+llevan la venta como documento (folio `MATRIZ-000123` en el kardex). `sale_return`, `purchase_receipt` y
+`supplier_return` siguen reservados para devoluciones y compras; ninguna ruta los genera.
 
 ## Cantidades y precisión
 
@@ -61,10 +62,53 @@ Valores: 1 × 10.5714 = **10.57**; 6 × 10.5714 = 63.4284 → **63.43**; 12.500 
 
 ## Existencias negativas
 
-- Ninguna operación de esta fase deja la existencia en negativo: una salida mayor que la existencia responde 409
-  `insufficient_stock` con la partida y el disponible.
-- `organizations.allow_negative_stock` existe para el POS futuro y solo se respetará cuando quien llama lo pida
-  explícitamente. Ajustes y transferencias siempre rechazan, aunque el flag esté encendido.
+**Decisión.** En la tienda se suele vender antes de capturar la entrada de la mercancía (los productos llegan después
+de abrir). Para no detener la caja, **solo las ventas del POS** pueden dejar la existencia en negativo, y solo si la
+organización lo permite. El saldo negativo queda a la vista (`isNegative`, filtro `negative=true`) para que el
+almacén capture la entrada después.
+
+- `organizations.allow_negative_stock` está **apagado por defecto**. El seed lo enciende en `demo` y `demo-b`. Con el
+  flag apagado, vender más de lo que hay responde 409 `insufficient_stock` con la partida y el disponible, sin guardar
+  nada.
+- Ajustes de salida, conteos y envíos de transferencias **nunca** dejan negativo, aunque el flag esté encendido: 409
+  `insufficient_stock` (sobre un saldo de −2, el disponible es −2).
+- La CHECK `on_hand >= 0` de `inventories` se quitó; la regla vive en `InventoryLedgerService` (el POS es el único que
+  pide `allowNegative`).
+- Una partida que deja la existencia negativa lleva `stockWarning` en el detalle de la venta; la auditoría
+  `sales.completed` lista esas partidas.
+- `GET /inventory/stock?negative=true` lista las filas con existencia menor que 0; cada fila trae `isNegative`. La
+  conciliación funciona igual con saldos negativos.
+
+Reglas del costo con saldos negativos (las mismas de arriba):
+
+- **Salida** al promedio vigente; sin promedio, la salida queda **sin costo** y el promedio sigue sin valor.
+- **Entrada con costo** sobre existencia ≤ 0 (o sin promedio): el promedio pasa a ser el costo de la entrada.
+- **Entrada sin costo**: usa el promedio vigente; sin promedio → 409 `unit_cost_required`, salvo la cancelación de
+  una venta, que entra sin costo y deja el promedio como está.
+- **Cancelación de una venta**: cada partida regresa con el costo de su salida original (recalcula el promedio con la
+  regla vigente) o, si la salida no tuvo costo, sin costo.
+
+| # | Saldo previo | Movimiento | Resultado |
+| --- | --- | --- | --- |
+| N1 | 0 sin promedio | venta 2 | −2; costo de la salida `NULL`; promedio `NULL` |
+| N2 | 10 a 12.0000 | venta 12 | −2; costo 12.0000; promedio 12.0000 |
+| N3 | −2 a 12.0000 | entrada 5 a 15.0000 | 3; promedio 15.0000 (saldo previo ≤ 0) |
+| N4 | −2 sin promedio | entrada 5 a 12.0000 | 3; promedio 12.0000 |
+| N5 | −2 a 12.0000 | entrada 5 sin costo | 3; costo 12.0000; promedio 12.0000 |
+| N6 | −2 sin promedio | entrada 5 sin costo | 409 `unit_cost_required` |
+| N7 | −2 a 12.0000 | conteo, contada 3 | diferencia +5; entrada a 12.0000 |
+| N8 | −2 a 12.0000 | ajuste de salida 1 | 409 `insufficient_stock` (disponible −2) |
+| N9 | 8 a 12.0000 | cancelación de venta de 2 a 12.0000 | 10; promedio (8·12 + 2·12) / 10 = 12.0000 |
+| N10 | 3 a 15.0000 | cancelación de la venta de N1 (2 sin costo) | 5; sin costo; promedio 15.0000 |
+| N11 | −5 a 12.0000 | cancelación de venta de 2 a 10.0000 | −3; promedio 10.0000 (saldo previo ≤ 0) |
+
+Limitación: las unidades vendidas sin costo (N1) quedan sin costo en su movimiento y en la partida de la venta; no se
+recalculan cuando llega la entrada.
+
+**Existencia inicial después de vender.** Si una variante solo tiene movimientos de venta o de cancelación en un
+almacén (se vendió antes de capturar nada), todavía se le puede registrar la existencia inicial (`initial_stock`). Ej.:
+saldo −2 sin promedio, existencia inicial de 5 a 12.0000 → 3 a 12.0000 (N4). Si ya tiene un ajuste o una transferencia,
+sigue siendo 409 `initial_stock_exists`: se usa un ajuste de corrección.
 
 ## Reservas
 
@@ -85,7 +129,8 @@ Valores: 1 × 10.5714 = **10.57**; 6 × 10.5714 = 63.4284 → **63.43**; 12.500 
   `invalid_warehouse`; el predeterminado anterior sigue igual). Un almacén nuevo sin `isDefault` no se marca solo.
 - **Desactivar**: no se puede si es el predeterminado (409 `warehouse_is_default`), si tiene existencia o
   reservado distinto de 0 en alguna variante (409 `warehouse_has_stock`) o si tiene transferencias enviadas sin
-  recibir como origen o destino (409 `warehouse_has_open_transfers`). **Reactivar** exige la sucursal activa.
+  recibir como origen o destino (409 `warehouse_has_open_transfers`), ni si una caja activa lo usa (409
+  `warehouse_in_use`: cámbiale el almacén a la caja o desactívala primero). **Reactivar** exige la sucursal activa.
   Ambos son idempotentes: si ya estaba así, no cambia nada ni se audita.
 - Un almacén inactivo no se acepta en documentos nuevos (400 `invalid_warehouse`) ni deja aplicar o enviar un
   borrador que lo use (409); tampoco se le fija un mínimo (409). Sus existencias, kardex y documentos se siguen
@@ -187,3 +232,6 @@ aplicado por organización, sin actor:
 
 Una línea se salta si la variante no existe o ya tiene movimientos en `principal`, y todas si `principal` falta o
 está inactivo. Correr los seeds otra vez no crea nada.
+
+Los dos seeds encienden también `allow_negative_stock` en `demo` y `demo-b` (solo si estaba apagado; la segunda
+corrida no cambia nada). `DEMOB-MAN-01` no tiene existencia sembrada: venderlo deja el saldo en negativo.

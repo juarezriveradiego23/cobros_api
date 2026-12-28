@@ -30,8 +30,10 @@ siguientes (ventas, compras, sincronización). Las reglas de negocio están en
 - `inventories` es el saldo por `(organization_id, variant_id, warehouse_id)`: `on_hand`, `reserved_quantity`,
   `average_cost`, `minimum_quantity` y `last_movement_seq` (0 = sin movimientos). Se materializa para leer y
   bloquear una sola fila en cada operación, en vez de sumar el libro.
-- La CHECK `inventory_movements_source_check` exige exactamente un documento para los tipos de ajuste y de
-  transferencia, y ninguno para los reservados (`sale`, `purchase_receipt`, …), hasta que existan sus tablas.
+- La CHECK `inventory_movements_source_check` exige exactamente un documento: el ajuste para los tipos de ajuste,
+  la transferencia para los de transferencia y la venta (`sale_id`) para `sale` y `sale_cancellation`; ninguno para
+  los reservados (`sale_return`, `purchase_receipt`, `supplier_return`), hasta que existan sus tablas. La CHECK
+  `on_hand >= 0` de `inventories` ya no existe: los negativos los controla el ledger.
 - Cantidades y costos son `Prisma.Decimal` en todo el código (nunca `number`); los cálculos usan
   `Decimal.clone({ precision: 40 })` para no perder dígitos con saldos grandes.
 
@@ -43,7 +45,7 @@ llama**: no abre transacciones, no audita, no consulta permisos ni conoce docume
 ```ts
 lock(tx, organizationId, keys: StockKey[], { alsoRequireActive? }): Promise<Map<string, LockedStock>>
 record(tx, {
-  organizationId, actorId, source: { adjustmentId? | transferId? }, lines: LedgerLine[],
+  organizationId, actorId, source: { adjustmentId? | transferId? | saleId? }, lines: LedgerLine[],
   limit?: 'on_hand' | 'available', allowNegative?, alsoRequireActive?,
 }): Promise<{ movements: LedgerMovement[]; balances: LedgerBalance[] }>
 reserve(tx, { organizationId, variantId, warehouseId, quantity }): Promise<LedgerBalance>
@@ -51,7 +53,14 @@ release(tx, { organizationId, variantId, warehouseId, quantity }): Promise<Ledge
 ```
 
 - `LedgerLine` = `{ direction, type, variantId, warehouseId, quantity (> 0), unitCost?, line? }`. La dirección
-  da el signo; `line` solo sirve para los errores de partida.
+  da el signo; `line` solo sirve para los errores de partida. En una entrada `unitCost` puede ser `null` solo con
+  `sale_cancellation` (cancelación de una salida que no tuvo costo): entra sin costo y no cambia el promedio
+  (`planInboundWithoutCost`); con otro tipo es un bug del llamador (500).
+- `source` debe cuadrar con el tipo (`assertSource`): `sale` y `sale_cancellation` exigen `saleId` y nada más.
+- `allowNegative` solo surte efecto con `limit: 'on_hand'` y `organizations.allow_negative_stock` encendido. Solo
+  `SalesService.confirm` lo pasa; ajustes, conteos y envíos siguen respondiendo 409 `insufficient_stock`.
+- `initial_stock` sobre un saldo que ya tiene movimientos se admite si todos son `sale` o `sale_cancellation`
+  (existencia inicial después de vender); si no, 409 `initial_stock_exists`.
 - `lock` bloquea (y crea en 0 si faltan) los saldos y devuelve un `Map` con clave `${warehouseId}:${variantId}`
   en minúsculas (`stockKey()`); los ids se pasan a minúsculas al entrar. Variantes o almacenes ajenos dan 400 (sus
   llamadores los reciben en un cuerpo); quien recibe ids en la ruta los busca antes y responde 404.
@@ -62,12 +71,16 @@ release(tx, { organizationId, variantId, warehouseId, quantity }): Promise<Ledge
 - `lock` se puede llamar antes de `record` con las mismas claves (aplicar un ajuste lo hace para leer la
   existencia del conteo); repetirlo en la misma transacción no espera ni cambia `updated_at`.
 
+### Quién lo usa
+
+- **Ventas** ([`ventas-y-caja.md`](ventas-y-caja.md)): la confirmación llama `lock` y después `record` con una
+  línea `sale` por partida, `source: { saleId }`, `limit: 'on_hand'` y `allowNegative: true`; la cancelación llama
+  `record` con `sale_cancellation` al costo de la salida original (o `null`). El kardex muestra la venta como
+  documento (`{ type: 'sale', id, folio }`).
+
 ### Usos futuros
 
-- **Ventas**: en la transacción de la venta, `record` con una línea `sale` por partida (y `sale_return` en
-  devoluciones) y `limit: 'on_hand'`; el POS con `allowNegative: true` si la organización lo permite (además hay
-  que relajar la CHECK `on_hand >= 0`). Esa fase agrega `sale_id` a `inventory_movements` y amplía la CHECK de
-  origen.
+- **Devoluciones**: `sale_return` cuando exista la devolución parcial.
 - **Compras**: la recepción llama `record` con `purchase_receipt` y el costo de la factura (recalcula el
   promedio). Una orden de compra no toca existencias.
 - **Sincronización**: `/sync/push` guarda el `operation_id` del dispositivo en `inventory_operations` y llama
@@ -152,6 +165,6 @@ Nada de esto se implementa todavía:
 - Los cupos offline por dispositivo, variante y almacén encajan como reservas (`reserve` al asignar el cupo,
   `release` o venta al sincronizar). En el cliente, una tabla local de Drift guardará el saldo descargado con el
   cursor.
-- Las ventas offline traerán su `operation_id` del dispositivo; `/sync/push` lo guardará en
-  `inventory_operations` (con un `kind` nuevo y la columna del documento) con la misma regla de "misma clave,
-  mismo resultado".
+- Las ventas offline traerán su `operation_id` del dispositivo; `/sync/push` llamará a `SalesService.confirm`, que
+  lo guarda en `commerce_operations` y `sales.operation_id` con la misma regla de "misma clave, mismo resultado"
+  ([`ventas-y-caja.md`](ventas-y-caja.md#preparación-offline)).

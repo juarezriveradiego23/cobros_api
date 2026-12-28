@@ -62,9 +62,9 @@ Paginación: `page` ≥ 1 (1) y `pageSize` 1–100 (20). Booleanos de query: sol
 | `GET /warehouses/:id` | `inventory.read` | — | 200 `WarehouseInfo` | 404 `warehouse_not_found` |
 | `POST /warehouses` | `warehouses.manage` | `{ code, name, branchId, isDefault? }` | 201 `WarehouseInfo` | 400 `invalid_branch`; 409 `warehouse_code_taken` |
 | `PATCH /warehouses/:id` | `warehouses.manage` | `{ name?, isDefault?: true }` (al menos uno) | 200 `WarehouseInfo` | 404; 400 `validation_failed` (`isDefault: false`); 409 `invalid_warehouse` (marcar un inactivo) |
-| `POST /warehouses/:id/deactivate` | `warehouses.manage` | — | 200 (idempotente) | 404; 409 `warehouse_is_default`, `warehouse_has_stock`, `warehouse_has_open_transfers` |
+| `POST /warehouses/:id/deactivate` | `warehouses.manage` | — | 200 (idempotente) | 404; 409 `warehouse_is_default`, `warehouse_has_stock`, `warehouse_has_open_transfers`, `warehouse_in_use` (lo usa una caja activa) |
 | `POST /warehouses/:id/reactivate` | `warehouses.manage` | — | 200 (idempotente) | 404; 400 `invalid_branch` |
-| `GET /inventory/stock` | `inventory.read` | `?warehouseId&search&belowMinimum&nonZero&page&pageSize` | 200 `StockPage` | — |
+| `GET /inventory/stock` | `inventory.read` | `?warehouseId&search&belowMinimum&nonZero&negative&page&pageSize` | 200 `StockPage` | — |
 | `GET /inventory/variants/:variantId/stock` | `inventory.read` | — | 200 `VariantStock` | 404 `variant_not_found` |
 | `GET /inventory/products/:productId/stock` | `inventory.read` | — | 200 `ProductStock` | 404 `product_not_found` |
 | `GET /inventory/warehouses/:warehouseId/variants` | `inventory.read` | `?search&includeInactive&page&pageSize` | 200 `VariantOptionPage` | 404 `warehouse_not_found` |
@@ -124,7 +124,7 @@ unitCost").
 
 | Query | Campos |
 | --- | --- |
-| Existencias | `warehouseId?` (de otra organización → lista vacía), `search?` (1–60), `belowMinimum?`, `nonZero?` |
+| Existencias | `warehouseId?` (de otra organización → lista vacía), `search?` (1–60), `belowMinimum?`, `nonZero?`, `negative?` (`true`: solo existencia menor que 0) |
 | Buscador de variantes | `search?`, `includeInactive?` (`false`: solo variantes y productos activos) |
 | Kardex | `from?`, `to?`, `types?` (separados por comas, de los tipos de movimiento), `order?` (`asc` por defecto o `desc`) |
 | Ajustes | `warehouseId?`, `status?` (`draft`/`applied`/`cancelled`), `reason?`, `from?`, `to?` (sobre `createdAt`) |
@@ -158,6 +158,7 @@ interface ActorRef { id: string; username: string }
 interface StockEntry {
   warehouse: WarehouseRef; onHand: Quantity; reserved: Quantity; available: Quantity;
   minimum: Quantity | null; belowMinimum: boolean;
+  isNegative: boolean;                 // onHand < 0 (ventas del POS con allow_negative_stock)
   updatedAt: string | null;            // null si no hay fila de saldo
   averageCost?: Cost | null;           // †
   stockValue?: Amount;                 // † ("0.00" sin promedio)
@@ -175,8 +176,9 @@ interface VariantOption {
 interface VariantOptionPage { items: VariantOption[]; total: number; page: number; pageSize: number }
 
 type MovementType = 'initial_stock' | 'adjustment_in' | 'adjustment_out' | 'transfer_out' | 'transfer_in'
-  | 'sale' | 'sale_return' | 'purchase_receipt' | 'supplier_return';
-interface DocumentRef { type: 'adjustment' | 'transfer'; id: string; folio: string }
+  | 'sale' | 'sale_cancellation' | 'sale_return' | 'purchase_receipt' | 'supplier_return';
+// `sale` y `sale_cancellation` traen la venta como documento (folio MATRIZ-000123).
+interface DocumentRef { type: 'adjustment' | 'transfer' | 'sale'; id: string; folio: string }
 interface KardexEntry {
   id: string; sequence: number; createdAt: string; type: MovementType; direction: 'inbound' | 'outbound';
   quantity: Quantity;                  // con signo: "-2"
@@ -286,6 +288,7 @@ Los errores de una partida llevan `{ statusCode, error, message, errorCode, line
 | `warehouse_is_default` | 409 | No se puede desactivar el almacén predeterminado; marca otro primero |
 | `warehouse_has_stock` | 409 | El almacén tiene existencias o reservas; déjalas en cero antes de desactivarlo |
 | `warehouse_has_open_transfers` | 409 | El almacén tiene transferencias enviadas sin recibir |
+| `warehouse_in_use` | 409 | Una caja activa usa este almacén; cámbiale el almacén o desactívala primero |
 | `concurrent_update` | 409 | Otra operación modificó las existencias al mismo tiempo; vuelve a intentarlo |
 | `unit_change_blocked` | 409 | No se puede cambiar la unidad: el producto ya tiene movimientos de inventario (`PATCH /products/:id`) |
 | `unit_in_use` | 409 | No se puede reducir la precisión: hay productos con esta unidad que ya tienen movimientos de inventario (`PATCH /units/:id`) |
