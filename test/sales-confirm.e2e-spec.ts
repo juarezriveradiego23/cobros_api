@@ -159,7 +159,11 @@ describe('Ventas: confirmar (e2e)', () => {
       cashReceived: '300.00',
       changeAmount: '47.60',
       balanceDue: '0.00',
-      flags: { hasRejectedPayment: false, hasPendingTransfer: false },
+      flags: {
+        hasRejectedPayment: false,
+        hasPendingTransfer: false,
+        hasPendingRefund: false,
+      },
       discountAuthorization: {
         authorizedBy: { id: s.user.id },
         maxDiscountPercent: '20.83',
@@ -346,6 +350,7 @@ describe('Ventas: confirmar (e2e)', () => {
     expect(transfer.body.flags).toEqual({
       hasRejectedPayment: false,
       hasPendingTransfer: true,
+      hasPendingRefund: false,
     });
     expect(
       await prisma.cashMovement.count({ where: { saleId: transfer.body.id } }),

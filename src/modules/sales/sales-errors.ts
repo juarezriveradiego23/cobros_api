@@ -197,6 +197,16 @@ export const invalidPaymentState = (status: string) =>
     { status },
   );
 
+// Reembolsos.
+
+export const refundNotFound = () =>
+  notFound('refund_not_found', 'El reembolso no existe');
+
+export const invalidRefundState = (status: string) =>
+  conflict('invalid_refund_state', 'El reembolso ya no está pendiente', {
+    status,
+  });
+
 // Cajas.
 
 export const cashRegisterNotFound = () =>

@@ -188,6 +188,17 @@ describe('Ventas: cancelar (e2e)', () => {
       expect(
         refunds.map((r) => [r.methodCode, r.status, r.amount.toFixed(2)]),
       ).toEqual([['cash', 'completed', '80.00']]);
+      expect(res.body.refunds).toEqual([
+        expect.objectContaining({
+          paymentLine: 2,
+          method: 'cash',
+          amount: '80.00',
+          status: 'completed',
+          completionMethod: null,
+          completedAt: expect.any(String),
+        }),
+      ]);
+      expect(res.body.flags.hasPendingRefund).toBe(false);
       expect(
         (
           await prisma.paymentTransaction.findMany({

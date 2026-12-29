@@ -149,3 +149,33 @@ export function paymentDecisionPayload(command: {
     reason: text(command.reason),
   };
 }
+
+/** `refund_complete`: forma, referencia y notas de la devolución. */
+export function refundCompletePayload(command: {
+  actorId: string;
+  refundId: string;
+  method: 'transfer' | 'cash';
+  reference?: string | null;
+  notes?: string | null;
+}) {
+  return {
+    actorId: id(command.actorId),
+    refundId: id(command.refundId),
+    method: command.method,
+    reference: text(command.reference),
+    notes: text(command.notes),
+  };
+}
+
+/** `refund_reject`: motivo. */
+export function refundRejectPayload(command: {
+  actorId: string;
+  refundId: string;
+  reason: string;
+}) {
+  return {
+    actorId: id(command.actorId),
+    refundId: id(command.refundId),
+    reason: command.reason.trim(),
+  };
+}

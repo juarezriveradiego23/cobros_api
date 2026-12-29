@@ -60,6 +60,7 @@ import {
   toNamedRef,
   toUserRef,
 } from './sales-mappers.js';
+import { toSaleRefund } from './refunds.service.js';
 import { ticketBlock } from './sales-queries.js';
 import type {
   CommerceOutcome,
@@ -94,7 +95,10 @@ export const SALE_DETAIL_INCLUDE = {
   taxDetails: true,
   payments: {
     orderBy: { lineNumber: 'asc' },
-    include: { method: { select: { name: true } } },
+    include: {
+      method: { select: { name: true } },
+      refunds: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+    },
   },
   discountAuthorizedBy: USER_REF,
   cancelledBy: USER_REF,
@@ -125,6 +129,7 @@ export function saleFlags(
     hasPendingTransfer: payments.some(
       (p) => p.methodCode === 'transfer' && p.status === 'pending_verification',
     ),
+    hasPendingRefund: payments.some((p) => p.status === 'refund_pending'),
   };
 }
 
@@ -257,6 +262,11 @@ function toSaleDetail(
       status: p.status,
       statusChangedAt: iso(p.statusChangedAt),
     })),
+    refunds: row.payments.flatMap((p) =>
+      p.refunds.map((r) =>
+        toSaleRefund({ ...r, payment: { lineNumber: p.lineNumber } }),
+      ),
+    ),
     balanceDue: money(balanceDue),
     flags: saleFlags(row.payments),
     discountAuthorization: row.discountAuthorizedBy

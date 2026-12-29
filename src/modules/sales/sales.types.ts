@@ -246,6 +246,28 @@ export interface SalePaymentView {
 export interface SaleFlags {
   hasRejectedPayment: boolean;
   hasPendingTransfer: boolean;
+  /** Algún pago espera su reembolso (`refund_pending`). */
+  hasPendingRefund: boolean;
+}
+
+export type RefundStatusView = 'pending' | 'completed' | 'rejected';
+export type RefundMethodView = 'transfer' | 'cash';
+
+/** Reembolso en el detalle de la venta. */
+export interface SaleRefundView {
+  id: string;
+  paymentId: string;
+  paymentLine: number;
+  /** Forma del pago original. */
+  method: string;
+  amount: string;
+  status: RefundStatusView;
+  /** Cómo se devolvió (`null` en el efectivo de la cancelación y mientras está pendiente). */
+  completionMethod: RefundMethodView | null;
+  completionReference: string | null;
+  completedAt: string | null;
+  rejectedAt: string | null;
+  rejectionReason: string | null;
 }
 
 export interface SaleDetail {
@@ -272,6 +294,8 @@ export interface SaleDetail {
   changeAmount: string;
   taxDetails: TaxDetailView[];
   payments: SalePaymentView[];
+  /** Reembolsos de la cancelación (efectivo ya completado, transferencias por devolver). */
+  refunds: SaleRefundView[];
   /** Σ de los pagos rechazados. */
   balanceDue: string;
   flags: SaleFlags;
@@ -307,6 +331,23 @@ export interface SaleListRow {
 export interface PaymentView extends SalePaymentView {
   saleId: string;
   folio: string;
+}
+
+/** Renglón de `GET /refunds` y respuesta de completar o rechazar. */
+export interface RefundView extends SaleRefundView {
+  saleId: string;
+  folio: string;
+  /** Motivo de la cancelación. */
+  reason: string;
+  createdAt: string;
+  createdBy: UserRef;
+  branch: { id: string; name: string };
+  cashRegister: { id: string; name: string };
+  /** Referencia del pago original. */
+  paymentReference: string | null;
+  completionNotes: string | null;
+  completedBy: UserRef | null;
+  rejectedBy: UserRef | null;
 }
 
 export interface PendingTransferRow {

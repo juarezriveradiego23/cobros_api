@@ -145,7 +145,11 @@ describe('Ventas: listados (e2e)', () => {
       total: '100.00',
       status: 'completed',
       paymentMethods: ['card', 'transfer'],
-      flags: { hasRejectedPayment: false, hasPendingTransfer: true },
+      flags: {
+        hasRejectedPayment: false,
+        hasPendingTransfer: true,
+        hasPendingRefund: false,
+      },
     });
     const page = await get('/sales?pageSize=2&page=2').expect(200);
     expect(page.body.items.map((r: Row) => r.id)).toEqual([s1.id]);
