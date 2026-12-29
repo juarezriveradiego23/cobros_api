@@ -144,15 +144,21 @@ const discountView = (
 /**
  * Costo efectivo de una partida (inventario.md, "Costo de lo vendido sin
  * existencia"): el de la salida; si salió sin costo, el resuelto cuando las
- * entradas cubrieron toda la cantidad; si no, `null` (nunca 0).
+ * entradas cubrieron toda la cantidad; si no, `null` (nunca 0). Una venta
+ * cancelada que salió sin costo ya no está pendiente: `cancelled` (como en el
+ * kardex).
  */
 export function lineCost(
   unitCost: Decimal | null,
   quantity: Decimal,
   sources: readonly { quantity: Decimal; unitCost: Decimal }[],
+  saleCancelled = false,
 ): { unitCost: Decimal | null; costStatus: SaleLineCostStatus } {
   if (unitCost !== null) {
     return { unitCost, costStatus: 'costed' };
+  }
+  if (saleCancelled) {
+    return { unitCost: null, costStatus: 'cancelled' };
   }
   const resolved = sources.reduce<Decimal>(
     (sum, s) => sum.plus(s.quantity),
@@ -206,6 +212,7 @@ function toSaleDetail(
             item.unitCost,
             item.quantity,
             costSources.get(item.variantId) ?? [],
+            row.status === 'cancelled',
           )
         : null;
       return {

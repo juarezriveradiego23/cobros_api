@@ -217,8 +217,14 @@ export interface SaleQuote {
 /**
  * `costed`: salió con costo. `resolved`: salió sin costo y las entradas
  * costearon toda la cantidad. `partial` y `pending`: aún sin costo.
+ * `cancelled`: salió sin costo y la venta se canceló (ya no está pendiente).
  */
-export type SaleLineCostStatus = 'costed' | 'resolved' | 'partial' | 'pending';
+export type SaleLineCostStatus =
+  | 'costed'
+  | 'resolved'
+  | 'partial'
+  | 'pending'
+  | 'cancelled';
 
 /**
  * Partida del detalle: la de la cotización sin `onHand`. Con
