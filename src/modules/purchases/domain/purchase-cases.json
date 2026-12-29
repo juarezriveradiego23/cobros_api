@@ -1,0 +1,475 @@
+{
+  "version": 1,
+  "orders": [
+    {
+      "name": "P-A",
+      "lines": [
+        {
+          "quantity": "2",
+          "unitCost": "116.5000",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "10"
+          }
+        },
+        {
+          "quantity": "1.250",
+          "unitCost": "92.3333",
+          "taxProfile": "IVA_0"
+        },
+        {
+          "quantity": "3",
+          "unitCost": "10.0000",
+          "taxProfile": "IVA_8",
+          "discount": {
+            "type": "amount",
+            "value": "1.00"
+          }
+        },
+        {
+          "quantity": "5",
+          "unitCost": "3.3333",
+          "taxProfile": "EXENTO"
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "233.00",
+            "discount": "23.30",
+            "net": "209.70",
+            "tax": "33.55",
+            "total": "243.25",
+            "inventoryUnitCost": "104.8500"
+          },
+          {
+            "gross": "115.42",
+            "discount": "0.00",
+            "net": "115.42",
+            "tax": "0.00",
+            "total": "115.42",
+            "inventoryUnitCost": "92.3333"
+          },
+          {
+            "gross": "30.00",
+            "discount": "1.00",
+            "net": "29.00",
+            "tax": "2.32",
+            "total": "31.32",
+            "inventoryUnitCost": "9.6667"
+          },
+          {
+            "gross": "16.67",
+            "discount": "0.00",
+            "net": "16.67",
+            "tax": "0.00",
+            "total": "16.67",
+            "inventoryUnitCost": "3.3333"
+          }
+        ],
+        "subtotal": "395.09",
+        "discountTotal": "24.30",
+        "taxTotal": "35.87",
+        "total": "406.66",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "209.70",
+            "tax": "33.55"
+          },
+          {
+            "taxProfile": "IVA_8",
+            "base": "29.00",
+            "tax": "2.32"
+          },
+          {
+            "taxProfile": "IVA_0",
+            "base": "115.42",
+            "tax": "0.00"
+          },
+          {
+            "taxProfile": "EXENTO",
+            "base": "16.67",
+            "tax": "0.00"
+          }
+        ]
+      }
+    },
+    {
+      "name": "P-B",
+      "lines": [
+        {
+          "quantity": "1",
+          "unitCost": "0.0300",
+          "taxProfile": "IVA_16"
+        },
+        {
+          "quantity": "1",
+          "unitCost": "0.0400",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "0.03",
+            "discount": "0.00",
+            "net": "0.03",
+            "tax": "0.00",
+            "total": "0.03",
+            "inventoryUnitCost": "0.0300"
+          },
+          {
+            "gross": "0.04",
+            "discount": "0.00",
+            "net": "0.04",
+            "tax": "0.01",
+            "total": "0.05",
+            "inventoryUnitCost": "0.0400"
+          }
+        ],
+        "subtotal": "0.07",
+        "discountTotal": "0.00",
+        "taxTotal": "0.01",
+        "total": "0.08",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "0.07",
+            "tax": "0.01"
+          }
+        ]
+      }
+    },
+    {
+      "name": "P-C",
+      "lines": [
+        {
+          "quantity": "2",
+          "unitCost": "50.0000",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "100"
+          }
+        }
+      ],
+      "expectedError": "invalid_purchase_total"
+    },
+    {
+      "name": "P-D",
+      "lines": [
+        {
+          "quantity": "5",
+          "unitCost": "15.0000",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "10"
+          }
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "75.00",
+            "discount": "7.50",
+            "net": "67.50",
+            "tax": "10.80",
+            "total": "78.30",
+            "inventoryUnitCost": "13.5000"
+          }
+        ],
+        "subtotal": "75.00",
+        "discountTotal": "7.50",
+        "taxTotal": "10.80",
+        "total": "78.30",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "67.50",
+            "tax": "10.80"
+          }
+        ]
+      }
+    },
+    {
+      "name": "P-G",
+      "lines": [
+        {
+          "quantity": "1",
+          "unitCost": "0.0050",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "100"
+          }
+        },
+        {
+          "quantity": "1",
+          "unitCost": "10.0000",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "0.01",
+            "discount": "0.01",
+            "net": "0.00",
+            "tax": "0.00",
+            "total": "0.00",
+            "inventoryUnitCost": "0.0000"
+          },
+          {
+            "gross": "10.00",
+            "discount": "0.00",
+            "net": "10.00",
+            "tax": "1.60",
+            "total": "11.60",
+            "inventoryUnitCost": "10.0000"
+          }
+        ],
+        "subtotal": "10.01",
+        "discountTotal": "0.01",
+        "taxTotal": "1.60",
+        "total": "11.60",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "10.00",
+            "tax": "1.60"
+          }
+        ]
+      }
+    },
+    {
+      "name": "P-I",
+      "lines": [
+        {
+          "quantity": "1",
+          "unitCost": "9999999.9999",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "expectedError": "purchase_amount_out_of_range",
+      "expectedErrorLine": 1
+    },
+    {
+      "name": "P-I-descuento",
+      "lines": [
+        {
+          "quantity": "3",
+          "unitCost": "10.0000",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "amount",
+            "value": "30.01"
+          }
+        }
+      ],
+      "expectedError": "invalid_discount",
+      "expectedErrorLine": 1
+    },
+    {
+      "name": "P-J",
+      "lines": [
+        {
+          "quantity": "1",
+          "unitCost": "10.0040",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "100"
+          }
+        },
+        {
+          "quantity": "1",
+          "unitCost": "10.0000",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "10.00",
+            "discount": "10.00",
+            "net": "0.00",
+            "tax": "0.00",
+            "total": "0.00",
+            "inventoryUnitCost": "0.0000"
+          },
+          {
+            "gross": "10.00",
+            "discount": "0.00",
+            "net": "10.00",
+            "tax": "1.60",
+            "total": "11.60",
+            "inventoryUnitCost": "10.0000"
+          }
+        ],
+        "subtotal": "20.00",
+        "discountTotal": "10.00",
+        "taxTotal": "1.60",
+        "total": "11.60",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "10.00",
+            "tax": "1.60"
+          }
+        ]
+      }
+    },
+    {
+      "name": "P-J-monto",
+      "lines": [
+        {
+          "quantity": "1",
+          "unitCost": "10.0040",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "amount",
+            "value": "10.00"
+          }
+        },
+        {
+          "quantity": "1",
+          "unitCost": "10.0000",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "10.00",
+            "discount": "10.00",
+            "net": "0.00",
+            "tax": "0.00",
+            "total": "0.00",
+            "inventoryUnitCost": "0.0000"
+          },
+          {
+            "gross": "10.00",
+            "discount": "0.00",
+            "net": "10.00",
+            "tax": "1.60",
+            "total": "11.60",
+            "inventoryUnitCost": "10.0000"
+          }
+        ],
+        "subtotal": "20.00",
+        "discountTotal": "10.00",
+        "taxTotal": "1.60",
+        "total": "11.60",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "10.00",
+            "tax": "1.60"
+          }
+        ]
+      }
+    }
+  ],
+  "receipts": [
+    {
+      "name": "P-E",
+      "line": {
+        "quantity": "3",
+        "unitCost": "10.0000",
+        "taxProfile": "IVA_8",
+        "discount": {
+          "type": "amount",
+          "value": "1.00"
+        }
+      },
+      "received": ["1", "2"],
+      "expected": [
+        {
+          "gross": "10.00",
+          "discount": "0.33",
+          "net": "9.67",
+          "tax": "0.77",
+          "total": "10.44"
+        },
+        {
+          "gross": "20.00",
+          "discount": "0.67",
+          "net": "19.33",
+          "tax": "1.55",
+          "total": "20.88"
+        }
+      ]
+    },
+    {
+      "name": "P-F",
+      "line": {
+        "quantity": "4",
+        "unitCost": "0.0050",
+        "taxProfile": "IVA_16"
+      },
+      "received": ["1", "1", "1", "1"],
+      "expected": [
+        {
+          "gross": "0.01",
+          "discount": "0.00",
+          "net": "0.01",
+          "tax": "0.00",
+          "total": "0.01"
+        },
+        {
+          "gross": "0.00",
+          "discount": "0.00",
+          "net": "0.00",
+          "tax": "0.00",
+          "total": "0.00"
+        },
+        {
+          "gross": "0.01",
+          "discount": "0.00",
+          "net": "0.01",
+          "tax": "0.00",
+          "total": "0.01"
+        },
+        {
+          "gross": "0.00",
+          "discount": "0.00",
+          "net": "0.00",
+          "tax": "0.00",
+          "total": "0.00"
+        }
+      ]
+    },
+    {
+      "name": "P-H",
+      "line": {
+        "quantity": "5",
+        "unitCost": "15.0000",
+        "taxProfile": "IVA_16",
+        "discount": {
+          "type": "percent",
+          "value": "10"
+        }
+      },
+      "received": ["2", "3"],
+      "expected": [
+        {
+          "gross": "30.00",
+          "discount": "3.00",
+          "net": "27.00",
+          "tax": "4.32",
+          "total": "31.32"
+        },
+        {
+          "gross": "45.00",
+          "discount": "4.50",
+          "net": "40.50",
+          "tax": "6.48",
+          "total": "46.98"
+        }
+      ]
+    }
+  ]
+}
