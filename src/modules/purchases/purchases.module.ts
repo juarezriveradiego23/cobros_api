@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
+import { SuppliersController } from './suppliers.controller.js';
+import { SuppliersService } from './suppliers.service.js';
 
 /**
  * Compras y proveedores (fase 7): proveedores, órdenes de compra,
@@ -11,7 +13,7 @@ import { InventoryModule } from '../inventory/inventory.module.js';
  */
 @Module({
   imports: [CatalogModule, InventoryModule],
-  controllers: [],
-  providers: [],
+  controllers: [SuppliersController],
+  providers: [SuppliersService],
 })
 export class PurchasesModule {}
