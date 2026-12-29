@@ -214,9 +214,20 @@ export interface SaleQuote {
 
 // Ventas (design §5.5).
 
-/** Partida del detalle: la de la cotización sin `onHand`, con `unitCost` (solo con `inventory.read_costs`). */
+/**
+ * `costed`: salió con costo. `resolved`: salió sin costo y las entradas
+ * costearon toda la cantidad. `partial` y `pending`: aún sin costo.
+ */
+export type SaleLineCostStatus = 'costed' | 'resolved' | 'partial' | 'pending';
+
+/**
+ * Partida del detalle: la de la cotización sin `onHand`. Con
+ * `inventory.read_costs`, `unitCost` efectivo (`null` si falta costear) y
+ * `costStatus`.
+ */
 export interface SaleLineView extends Omit<QuoteLine, 'onHand'> {
   unitCost?: string | null;
+  costStatus?: SaleLineCostStatus;
 }
 
 export interface SalePaymentView {

@@ -36,12 +36,35 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
   let server: App;
   let prisma: PrismaClient;
   let org: TestOrganization;
+  let otherOrg: TestOrganization;
   let adminToken: string;
+  let cashierToken: string;
+  let otherToken: string;
   let warehouseId: string;
   let pza: string;
 
   const post = (path: string, t = adminToken) =>
     request(server).post(`/api/v1${path}`).set(bearer(t));
+  const get = (path: string, t = adminToken) =>
+    request(server).get(`/api/v1${path}`).set(bearer(t));
+
+  /** Kardex en orden de `sequence` (200). */
+  async function kardex(variantId: string, t = adminToken) {
+    const res = await get(
+      `/inventory/variants/${variantId}/warehouses/${warehouseId}/kardex?order=asc`,
+      t,
+    ).expect(200);
+    return res.body as {
+      balance: Record<string, unknown>;
+      items: Record<string, unknown>[];
+    };
+  }
+
+  /** Primera partida del detalle de la venta (200). */
+  async function saleLine(saleId: string, t = adminToken) {
+    const res = await get(`/sales/${saleId}`, t).expect(200);
+    return res.body.lines[0] as Record<string, unknown>;
+  }
 
   /** Venta del POS (tarjeta, precio 10.00) que debe responder 201; devuelve su id. */
   async function sell(variantId: string, quantity: string): Promise<string> {
@@ -155,11 +178,25 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
     const register = await createCashRegister(prisma, org);
     warehouseId = register.warehouseId;
     await openSession(server, adminToken, register.id);
+    const cashier = await createUser(prisma, {
+      organization: org,
+      roles: ['cashier'],
+    });
+    cashierToken = await tokenFor(server, org, cashier);
+    const cashierRegister = await createCashRegister(prisma, org);
+    await openSession(server, cashierToken, cashierRegister.id);
+    otherOrg = await createOrganization(prisma);
+    const otherAdmin = await createUser(prisma, {
+      organization: otherOrg,
+      roles: ['admin'],
+    });
+    otherToken = await tokenFor(server, otherOrg, otherAdmin);
     pza = await unitId(prisma, org.id, 'pza');
   });
 
   afterAll(async () => {
     await expectReconciled(prisma, org.id);
+    await expectReconciled(prisma, otherOrg.id);
     await app.close();
     await prisma.$disconnect();
   });
@@ -181,6 +218,59 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
     expect(await balance(v.id)).toEqual(['7.000', '12.0000']);
     // El libro no cambió: la salida sigue sin costo.
     expect((await saleMovement(saleId)).unitCost).toBeNull();
+
+    // Kardex: la venta con su costo resuelto y de qué entrada vino.
+    const page = await kardex(v.id);
+    const [saleRow, initialRow] = page.items;
+    expect(saleRow).toMatchObject({
+      type: 'sale',
+      unitCost: null,
+      costPendingQuantity: '0',
+      costResolution: {
+        status: 'resolved',
+        resolvedQuantity: '3',
+        pendingQuantity: '0',
+        unitCost: '12.0000',
+        sources: [
+          {
+            movementId: initialRow.id,
+            type: 'initial_stock',
+            document: { type: 'adjustment' },
+            quantity: '3',
+            unitCost: '12.0000',
+            amount: '36.00',
+          },
+        ],
+      },
+    });
+    expect(initialRow).toMatchObject({
+      type: 'initial_stock',
+      costPendingQuantity: null,
+      costResolution: null,
+      resolves: [
+        {
+          movementId: saleRow.id,
+          type: 'sale',
+          document: { type: 'sale', id: saleId },
+          quantity: '3',
+          unitCost: '12.0000',
+          amount: '36.00',
+        },
+      ],
+    });
+    expect(page.balance).toMatchObject({
+      onHand: '7',
+      averageCost: '12.0000',
+      stockValue: '84.00',
+      costPendingQuantity: '0',
+    });
+    // Consulta de la venta: costo resuelto, no 0.
+    expect(await saleLine(saleId)).toMatchObject({
+      unitCost: '12.0000',
+      costStatus: 'resolved',
+    });
+    // Valor: entradas − costo de lo vendido = existencia × promedio.
+    expect((120 - 36).toFixed(2)).toBe(page.balance.stockValue);
   });
 
   it('B: venta 5 → entrada 2 a 10 → entrada 6 a 12: 20.00 + 36.00; saldo 3 a 12.0000', async () => {
@@ -191,12 +281,28 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
       ['2.000', '10.0000', '20.00', 'adjustment_in'],
     ]);
     expect(await balance(v.id)).toEqual(['-3.000', '10.0000']);
+    expect(await saleLine(saleId)).toMatchObject({
+      unitCost: null,
+      costStatus: 'partial',
+    });
+    expect((await kardex(v.id)).items[0]).toMatchObject({
+      costPendingQuantity: '3',
+      costResolution: { status: 'partial', unitCost: null },
+    });
     await inbound(v.id, '6', '12.0000');
     expect(await resolutionsOf(saleId)).toEqual([
       ['2.000', '10.0000', '20.00', 'adjustment_in'],
       ['3.000', '12.0000', '36.00', 'adjustment_in'],
     ]);
     expect(await balance(v.id)).toEqual(['3.000', '12.0000']);
+    expect(await saleLine(saleId)).toMatchObject({
+      unitCost: '11.2000',
+      costStatus: 'resolved',
+    });
+    expect((await kardex(v.id)).balance).toMatchObject({
+      stockValue: '36.00',
+      costPendingQuantity: '0',
+    });
   });
 
   it('C: la entrada sin costo (al promedio) no resuelve: pendiente 3, saldo 1 a 10.0000', async () => {
@@ -208,6 +314,14 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
       ['2.000', '10.0000', '20.00', 'adjustment_in'],
     ]);
     expect(await balance(v.id)).toEqual(['1.000', '10.0000']);
+    const page = await kardex(v.id);
+    expect(page.items[0]).toMatchObject({ costPendingQuantity: '3' });
+    expect(page.items[2]).toMatchObject({ unitCost: '10.0000', resolves: [] });
+    expect(page.balance.costPendingQuantity).toBe('3');
+    expect(await saleLine(saleId)).toMatchObject({
+      unitCost: null,
+      costStatus: 'partial',
+    });
   });
 
   it('sin entrada nunca: la venta queda pendiente, sin tramos', async () => {
@@ -215,6 +329,19 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
     const saleId = await sell(v.id, '2');
     expect(await resolutionsOf(saleId)).toEqual([]);
     expect(await balance(v.id)).toEqual(['-2.000', null]);
+    const line = await saleLine(saleId);
+    expect(line.unitCost).toBeNull();
+    expect(line.costStatus).toBe('pending');
+    expect((await kardex(v.id)).items[0]).toMatchObject({
+      costPendingQuantity: '2',
+      costResolution: {
+        status: 'pending',
+        resolvedQuantity: '0',
+        pendingQuantity: '2',
+        unitCost: null,
+        sources: [],
+      },
+    });
   });
 
   it('la recepción de una transferencia que cubre el negativo resuelve al costo enviado', async () => {
@@ -379,5 +506,85 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
       expect(slices).toHaveLength(2);
       expect(await onHand(prisma, org.id, v.id, warehouseId)).toBe('1.000');
     }
+  });
+  it('GET /inventory/stock?costPending=true lista solo los saldos con pendiente; sin el filtro trae costPendingQuantity', async () => {
+    const pending = await sellable();
+    await sell(pending.id, '2');
+    const costed = await sellable();
+    await stockIn(server, adminToken, warehouseId, [
+      { variantId: costed.id, quantity: '4', unitCost: '5.0000' },
+    ]);
+    for (const [v, expected] of [
+      [pending, ['2']],
+      [costed, []],
+    ] as const) {
+      const filtered = await get(
+        `/inventory/stock?costPending=true&warehouseId=${warehouseId}&search=${v.sku}`,
+      ).expect(200);
+      expect(
+        filtered.body.items.map(
+          (r: { costPendingQuantity: string }) => r.costPendingQuantity,
+        ),
+      ).toEqual(expected);
+    }
+    const all = await get(
+      `/inventory/stock?warehouseId=${warehouseId}&search=${costed.sku}`,
+    ).expect(200);
+    expect(all.body.items[0]).toMatchObject({
+      costPendingQuantity: '0',
+      onHand: '4',
+    });
+    await get('/inventory/stock?costPending=si').expect(400);
+  });
+
+  it('sin inventory.read_costs (Cajero): kardex con costPendingQuantity, sin costResolution ni resolves; detalle sin unitCost ni costStatus', async () => {
+    const v = await sellable();
+    const res = await confirmSale(
+      server,
+      cashierToken,
+      saleBody(
+        [{ variantId: v.id, quantity: '2' }],
+        [{ method: 'card', amount: '20.00', reference: 'AUT-1' }],
+        '20.00',
+      ),
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    await inbound(v.id, '1', '7.0000');
+    const page = await kardex(v.id, cashierToken);
+    expect(page.items[0]).toMatchObject({ costPendingQuantity: '1' });
+    for (const row of page.items) {
+      expect(Object.keys(row)).not.toContain('costResolution');
+      expect(Object.keys(row)).not.toContain('resolves');
+      expect(Object.keys(row)).not.toContain('unitCost');
+    }
+    expect(page.balance.costPendingQuantity).toBe('1');
+    const line = await saleLine(res.body.id as string, cashierToken);
+    expect(Object.keys(line)).not.toContain('unitCost');
+    expect(Object.keys(line)).not.toContain('costStatus');
+  });
+
+  it('inventory_cost_resolutions es de solo inserción y no se cruza entre organizaciones', async () => {
+    const v = await sellable();
+    const saleId = await sell(v.id, '1');
+    await inbound(v.id, '1', '3.0000');
+    const [row] = await prisma.inventoryCostResolution.findMany({
+      where: { organizationId: org.id, outbound: { saleId } },
+      select: { id: true },
+    });
+    await expect(
+      prisma.$executeRaw`UPDATE inventory_cost_resolutions SET quantity = quantity WHERE id = ${row.id}::uuid`,
+    ).rejects.toThrow(/solo inserción/);
+    await expect(
+      prisma.$executeRaw`DELETE FROM inventory_cost_resolutions WHERE id = ${row.id}::uuid`,
+    ).rejects.toThrow(/solo inserción/);
+    await get(
+      `/inventory/variants/${v.id}/warehouses/${warehouseId}/kardex`,
+      otherToken,
+    ).expect(404);
+    expect(
+      await prisma.inventoryCostResolution.count({
+        where: { organizationId: otherOrg.id },
+      }),
+    ).toBe(0);
   });
 });

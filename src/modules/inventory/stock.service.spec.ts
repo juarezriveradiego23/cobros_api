@@ -25,7 +25,8 @@ const actor: AuthUser = {
 
 // La prueba de concurrencia real no es determinista (habría que confirmar una
 // escritura entre dos consultas de la misma petición); aquí se comprueba que
-// las tres lecturas salen del cliente de `snapshot` y no del cliente raíz.
+// las lecturas (renglones, total, saldo, pendiente de costo y resoluciones)
+// salen del cliente de `snapshot` y no del cliente raíz.
 describe('StockService.kardex (NIT-2)', () => {
   it('lee renglones, total y saldo dentro de una sola instantánea', async () => {
     const prisma = {
@@ -84,6 +85,8 @@ describe('StockService.kardex (NIT-2)', () => {
           updatedAt: new Date('2026-12-28T10:00:00Z'),
         }),
       },
+      inventoryCostResolution: { findMany: vi.fn().mockResolvedValue([]) },
+      $queryRaw: vi.fn().mockResolvedValue([{ pending: d('0') }]),
     };
     const inventoryTx = {
       snapshot: vi.fn((fn: (client: unknown) => Promise<unknown>) => fn(tx)),
@@ -102,6 +105,9 @@ describe('StockService.kardex (NIT-2)', () => {
     expect(tx.inventoryMovement.findMany).toHaveBeenCalledTimes(1);
     expect(tx.inventoryMovement.count).toHaveBeenCalledTimes(1);
     expect(tx.inventory.findUnique).toHaveBeenCalledTimes(1);
+    expect(tx.inventoryCostResolution.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(page.balance.costPendingQuantity).toBe('0');
     expect(page.total).toBe(1);
     expect(page.items[0].onHandAfter).toBe(page.balance.onHand);
   });

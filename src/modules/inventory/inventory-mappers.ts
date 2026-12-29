@@ -1,7 +1,11 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { PERMISSIONS } from '../authz/permissions.js';
-import { shortageValue, stockValue } from './domain/costing.js';
+import {
+  resolvedUnitCost,
+  shortageValue,
+  stockValue,
+} from './domain/costing.js';
 import { formatQuantity } from './domain/quantity.js';
 import type {
   ActorRef,
@@ -9,6 +13,8 @@ import type {
   AdjustmentItemView,
   AdjustmentSummary,
   BalanceView,
+  CostLink,
+  CostResolutionView,
   DocumentRef,
   KardexEntry,
   MovementType,
@@ -157,13 +163,15 @@ export interface StockBalanceRow {
 /**
  * Existencia en un almacén (design §5.8, §9.4). Sin fila: todo en cero,
  * `minimum: null` y `updatedAt: null`. Bajo mínimo = mínimo no nulo y
- * disponible (existencia − reservado) estrictamente menor.
+ * disponible (existencia − reservado) estrictamente menor. Con
+ * `costPending` agrega `costPendingQuantity` (listado y kardex).
  */
 export function toStockEntry(
   warehouse: WarehouseRefRow,
   balance: StockBalanceRow | null,
   precision: number,
   showCosts: boolean,
+  costPending?: Decimal,
 ): StockEntry {
   const zero = new Prisma.Decimal(0);
   const onHand = balance?.onHand ?? zero;
@@ -186,6 +194,9 @@ export function toStockEntry(
           stockValue: stockValue(onHand, averageCost).toFixed(2),
         }
       : {}),
+    ...(costPending === undefined
+      ? {}
+      : { costPendingQuantity: formatQuantity(costPending, precision) }),
   };
 }
 
@@ -194,6 +205,7 @@ export interface StockListRow extends StockBalanceRow {
   inventoryId: string;
   warehouse: WarehouseRefRow;
   variant: VariantRow;
+  costPendingQuantity: Decimal;
 }
 
 export function toStockRow(row: StockListRow, showCosts: boolean): StockRow {
@@ -201,7 +213,13 @@ export function toStockRow(row: StockListRow, showCosts: boolean): StockRow {
   return {
     inventoryId: row.inventoryId,
     ...parts,
-    ...toStockEntry(row.warehouse, row, parts.unit.precision, showCosts),
+    ...toStockEntry(
+      row.warehouse,
+      row,
+      parts.unit.precision,
+      showCosts,
+      row.costPendingQuantity,
+    ),
   };
 }
 
@@ -488,27 +506,100 @@ export function toMovementView(
   };
 }
 
-/** Movimiento del kardex con su documento y su autor. */
-export interface KardexRow extends MovementRow {
-  createdAt: Date;
+/** Documentos de un movimiento (el `include` del kardex). */
+export interface MovementDocuments {
   adjustment: { id: string; folio: string } | null;
   transfer: { id: string; folio: string } | null;
   sale: { id: string; folio: string } | null;
-  createdBy: { id: string; username: string } | null;
 }
 
-export function toKardexEntry(
-  row: KardexRow,
-  precision: number,
-  showCosts: boolean,
-): KardexEntry {
-  const document: DocumentRef | null = row.adjustment
+export const documentRef = (row: MovementDocuments): DocumentRef | null =>
+  row.adjustment
     ? { type: 'adjustment', id: row.adjustment.id, folio: row.adjustment.folio }
     : row.transfer
       ? { type: 'transfer', id: row.transfer.id, folio: row.transfer.folio }
       : row.sale
         ? { type: 'sale', id: row.sale.id, folio: row.sale.folio }
         : null;
+
+/** Movimiento del kardex con su documento y su autor. */
+export interface KardexRow extends MovementRow, MovementDocuments {
+  createdAt: Date;
+  sale: { id: string; folio: string; status?: string } | null;
+  createdBy: { id: string; username: string } | null;
+}
+
+/**
+ * Tramo de resolución visto desde un renglón del kardex: `other` es el
+ * movimiento del otro lado (la entrada para una salida y al revés).
+ */
+export interface KardexResolutionRow {
+  quantity: Decimal;
+  unitCost: Decimal;
+  amount: Decimal;
+  other: MovementDocuments & {
+    id: string;
+    sequence: number;
+    type: MovementType;
+  };
+}
+
+const toCostLink = (row: KardexResolutionRow, precision: number): CostLink => ({
+  movementId: row.other.id,
+  sequence: row.other.sequence,
+  type: row.other.type,
+  document: documentRef(row.other),
+  quantity: formatQuantity(row.quantity, precision),
+  unitCost: row.unitCost.toFixed(4),
+  amount: row.amount.toFixed(2),
+});
+
+/** Salida de venta sin costo: la que puede quedar pendiente de costo. */
+const isCostlessSale = (row: MovementRow) =>
+  row.type === 'sale' && row.unitCost === null;
+
+/**
+ * Renglón del kardex. `resolutions`: los tramos del movimiento (como salida
+ * sin costo, sus entradas; como entrada, las salidas que costeó).
+ */
+export function toKardexEntry(
+  row: KardexRow,
+  precision: number,
+  showCosts: boolean,
+  resolutions: readonly KardexResolutionRow[] = [],
+): KardexEntry {
+  const document = documentRef(row);
+  const sorted = [...resolutions].sort(
+    (a, b) => a.other.sequence - b.other.sequence,
+  );
+  const inbound = !row.quantity.isNegative();
+  let costPendingQuantity: string | null = null;
+  let costResolution: CostResolutionView | null = null;
+  if (isCostlessSale(row)) {
+    const sold = row.quantity.negated();
+    const resolved = sorted.reduce<Decimal>(
+      (sum, r) => sum.plus(r.quantity),
+      new Prisma.Decimal(0),
+    );
+    const cancelled = row.sale?.status === 'cancelled';
+    const pending = cancelled ? new Prisma.Decimal(0) : sold.minus(resolved);
+    const status: CostResolutionView['status'] = cancelled
+      ? 'cancelled'
+      : resolved.isZero()
+        ? 'pending'
+        : pending.isZero()
+          ? 'resolved'
+          : 'partial';
+    costPendingQuantity = formatQuantity(pending, precision);
+    costResolution = {
+      status,
+      resolvedQuantity: formatQuantity(resolved, precision),
+      pendingQuantity: costPendingQuantity,
+      unitCost:
+        status === 'resolved' ? formatCost(resolvedUnitCost(sorted)) : null,
+      sources: sorted.map((r) => toCostLink(r, precision)),
+    };
+  }
   return {
     id: row.id,
     sequence: row.sequence,
@@ -523,6 +614,15 @@ export function toKardexEntry(
       ? {
           unitCost: formatCost(row.unitCost),
           averageCostAfter: formatCost(row.averageCostAfter),
+        }
+      : {}),
+    costPendingQuantity,
+    ...(showCosts
+      ? {
+          costResolution,
+          ...(inbound
+            ? { resolves: sorted.map((r) => toCostLink(r, precision)) }
+            : {}),
         }
       : {}),
   };

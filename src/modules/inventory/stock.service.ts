@@ -30,6 +30,7 @@ import {
   toStockRow,
   toVariantOption,
   variantParts,
+  type KardexResolutionRow,
   type StockBalanceRow,
   type WarehouseRefRow,
 } from './inventory-mappers.js';
@@ -47,7 +48,11 @@ import type {
   VariantOptionPage,
   VariantStock,
 } from './inventory.types.js';
-import { listStock, listVariantOptions } from './stock-queries.js';
+import {
+  costPendingQuantity,
+  listStock,
+  listVariantOptions,
+} from './stock-queries.js';
 
 type Reader = PrismaService | Tx;
 
@@ -59,6 +64,18 @@ const BALANCE_SELECT = {
   averageCost: true,
   minimumQuantity: true,
   updatedAt: true,
+} as const;
+
+const DOCUMENT_SELECT = { select: { id: true, folio: true } } as const;
+
+/** El movimiento del otro lado de una resolución de costo, con su documento. */
+const LINKED_MOVEMENT_SELECT = {
+  id: true,
+  sequence: true,
+  type: true,
+  adjustment: DOCUMENT_SELECT,
+  transfer: DOCUMENT_SELECT,
+  sale: DOCUMENT_SELECT,
 } as const;
 
 /**
@@ -83,6 +100,7 @@ export class StockService {
       belowMinimum: query.belowMinimum,
       nonZero: query.nonZero,
       negative: query.negative,
+      costPending: query.costPending,
       page: query.page,
       pageSize: query.pageSize,
     });
@@ -235,36 +253,79 @@ export class StockService {
     };
     // Renglones, total y saldo de la misma instantánea (NIT-2): el último
     // renglón coincide con `balance` aunque otra operación escriba en medio.
-    const { rows, total, balance } = await this.inventoryTx.snapshot(
-      async (tx) => ({
-        rows: await tx.inventoryMovement.findMany({
+    const { rows, total, balance, pending, resolutions } =
+      await this.inventoryTx.snapshot(async (tx) => {
+        const rows = await tx.inventoryMovement.findMany({
           where,
           include: {
             createdBy: ACTOR_SELECT,
-            adjustment: { select: { id: true, folio: true } },
-            transfer: { select: { id: true, folio: true } },
-            sale: { select: { id: true, folio: true } },
+            adjustment: DOCUMENT_SELECT,
+            transfer: DOCUMENT_SELECT,
+            sale: { select: { id: true, folio: true, status: true } },
           },
           orderBy: { sequence: query.order },
           skip: (query.page - 1) * query.pageSize,
           take: query.pageSize,
-        }),
-        total: await tx.inventoryMovement.count({ where }),
-        balance: await this.findBalance(
-          tx,
-          organizationId,
-          variant.id,
-          warehouse.id,
-        ),
-      }),
-    );
+        });
+        const ids = rows.map((r) => r.id);
+        return {
+          rows,
+          total: await tx.inventoryMovement.count({ where }),
+          balance: await this.findBalance(
+            tx,
+            organizationId,
+            variant.id,
+            warehouse.id,
+          ),
+          pending: await costPendingQuantity(tx, {
+            organizationId,
+            variantId: variant.id,
+            warehouseId: warehouse.id,
+          }),
+          resolutions:
+            ids.length === 0
+              ? []
+              : await tx.inventoryCostResolution.findMany({
+                  where: {
+                    organizationId,
+                    OR: [
+                      { outboundMovementId: { in: ids } },
+                      { inboundMovementId: { in: ids } },
+                    ],
+                  },
+                  select: {
+                    quantity: true,
+                    unitCost: true,
+                    amount: true,
+                    outboundMovementId: true,
+                    inboundMovementId: true,
+                    outbound: { select: LINKED_MOVEMENT_SELECT },
+                    inbound: { select: LINKED_MOVEMENT_SELECT },
+                  },
+                }),
+        };
+      });
+    const byMovement = new Map<string, KardexResolutionRow[]>();
+    const push = (id: string, row: KardexResolutionRow) =>
+      byMovement.set(id, [...(byMovement.get(id) ?? []), row]);
+    for (const r of resolutions) {
+      const slice = {
+        quantity: r.quantity,
+        unitCost: r.unitCost,
+        amount: r.amount,
+      };
+      push(r.outboundMovementId, { ...slice, other: r.inbound });
+      push(r.inboundMovementId, { ...slice, other: r.outbound });
+    }
     const parts = variantParts(variant);
     const precision = parts.unit.precision;
     const show = showCosts(actor);
     return {
       ...parts,
-      balance: toStockEntry(warehouse, balance, precision, show),
-      items: rows.map((row) => toKardexEntry(row, precision, show)),
+      balance: toStockEntry(warehouse, balance, precision, show, pending),
+      items: rows.map((row) =>
+        toKardexEntry(row, precision, show, byMovement.get(row.id)),
+      ),
       total,
       page: query.page,
       pageSize: query.pageSize,

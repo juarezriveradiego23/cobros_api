@@ -126,6 +126,14 @@ export class StockQuery extends PageQuery {
   @Transform(queryBoolean)
   @IsBoolean({ message: 'negative debe ser true o false' })
   negative?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'true: solo saldos con ventas pendientes de costo',
+  })
+  @IsOptional()
+  @Transform(queryBoolean)
+  @IsBoolean({ message: 'costPending debe ser true o false' })
+  costPending?: boolean;
 }
 
 /** `GET /inventory/warehouses/:warehouseId/variants` (buscador de los documentos). */
