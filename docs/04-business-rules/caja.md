@@ -32,7 +32,10 @@ en [`../03-api/ventas-y-caja.md`](../03-api/ventas-y-caja.md) y las ventas en [`
   (1 a 200). Solo el dueño (403 `cash_session_not_owner`) y con la sesión abierta (409 `cash_session_closed`).
 - Un retiro mayor que el efectivo esperado → 409 `insufficient_cash` con el esperado.
 - Las ventas y cancelaciones también mueven efectivo, solas: la venta suma su **efectivo aplicado** (recibido −
-  cambio) y la cancelación lo resta. Una venta sin efectivo no genera movimiento.
+  cambio) y la cancelación lo resta (su reembolso en efectivo nace completado). Una venta sin efectivo no genera
+  movimiento.
+- Completar después un reembolso pendiente (de una transferencia) "en efectivo" **no mueve la caja**: si el dinero
+  sale de una caja abierta, el cajero registra además un retiro en su sesión (ver ventas.md, "Reembolsos").
 
 ## Efectivo esperado
 

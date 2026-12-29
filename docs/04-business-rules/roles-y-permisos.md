@@ -47,6 +47,7 @@ Cada organización tiene los cuatro roles de sistema (`is_system = true`), cread
 | `sales.cancel` | Cancelar ventas o autorizarlo con su PIN | ✔ | ✔ | | |
 | `sales.authorize_discount` | Descontar sin límite o autorizarlo con su PIN | ✔ | ✔ | | |
 | `payments.verify` | Verificar o rechazar transferencias | ✔ | ✔ | | |
+| `payments.refund` | Completar o rechazar reembolsos | ✔ | ✔ | | |
 | `cash.open` | Abrir una sesión de caja | ✔ | ✔ | ✔ | |
 | `cash.close` | Cerrar su sesión y ver su corte | ✔ | ✔ | ✔ | |
 | `cash.movements` | Entradas y retiros en su sesión | ✔ | ✔ | ✔ | |

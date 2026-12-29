@@ -86,24 +86,76 @@ Reglas del costo con saldos negativos (las mismas de arriba):
 - **Entrada sin costo**: usa el promedio vigente; sin promedio → 409 `unit_cost_required`, salvo la cancelación de
   una venta, que entra sin costo y deja el promedio como está.
 - **Cancelación de una venta**: cada partida regresa con el costo de su salida original (recalcula el promedio con la
-  regla vigente) o, si la salida no tuvo costo, sin costo.
+  regla vigente). Si la salida no tuvo costo, regresa al costo resuelto (ver abajo) o, si ninguna entrada la costeó,
+  sin costo.
 
 | # | Saldo previo | Movimiento | Resultado |
 | --- | --- | --- | --- |
-| N1 | 0 sin promedio | venta 2 | −2; costo de la salida `NULL`; promedio `NULL` |
+| N1 | 0 sin promedio | venta 2 | −2; costo de la salida `NULL` (pendiente de costo); promedio `NULL` |
 | N2 | 10 a 12.0000 | venta 12 | −2; costo 12.0000; promedio 12.0000 |
 | N3 | −2 a 12.0000 | entrada 5 a 15.0000 | 3; promedio 15.0000 (saldo previo ≤ 0) |
-| N4 | −2 sin promedio | entrada 5 a 12.0000 | 3; promedio 12.0000 |
+| N4 | −2 sin promedio | entrada 5 a 12.0000 | 3; promedio 12.0000; las 2 vendidas quedan resueltas a 12.0000 |
 | N5 | −2 a 12.0000 | entrada 5 sin costo | 3; costo 12.0000; promedio 12.0000 |
 | N6 | −2 sin promedio | entrada 5 sin costo | 409 `unit_cost_required` |
 | N7 | −2 a 12.0000 | conteo, contada 3 | diferencia +5; entrada a 12.0000 |
 | N8 | −2 a 12.0000 | ajuste de salida 1 | 409 `insufficient_stock` (disponible −2) |
 | N9 | 8 a 12.0000 | cancelación de venta de 2 a 12.0000 | 10; promedio (8·12 + 2·12) / 10 = 12.0000 |
-| N10 | 3 a 15.0000 | cancelación de la venta de N1 (2 sin costo) | 5; sin costo; promedio 15.0000 |
+| N10 | 3 a 15.0000 | cancelación de la venta de N1, resuelta a 15.0000 | 5; entra a 15.0000; promedio 15.0000 (sin entrada previa: entra sin costo) |
 | N11 | −5 a 12.0000 | cancelación de venta de 2 a 10.0000 | −3; promedio 10.0000 (saldo previo ≤ 0) |
 
-Limitación: las unidades vendidas sin costo (N1) quedan sin costo en su movimiento y en la partida de la venta; no se
-recalculan cuando llega la entrada.
+N2 y N3 no cambian: una venta en negativo **con** promedio sale a ese promedio (costo provisional) y no queda
+pendiente; la entrada posterior no la recostea.
+
+### Costo de lo vendido sin existencia
+
+Cuando el POS vende sin existencia y sin promedio (N1), la salida queda sin costo. Esa venta queda **pendiente de
+costo** hasta que una entrada la cubra:
+
+- **Qué está pendiente.** Una salida `sale` sin costo de una venta vigente (`completed`), por la cantidad que aún no
+  cubre ninguna entrada. Una venta cancelada deja de estar pendiente (su costo de ventas es 0).
+- **Qué entradas la resuelven.** Las que traen costo del documento: existencia inicial, ajuste de entrada o diferencia
+  positiva de conteo con costo capturado, recepción de una transferencia (costo enviado), la cancelación de otra venta
+  que entra con costo y, cuando exista, la recepción de compra. Una entrada sin costo (toma el promedio vigente) no
+  resuelve nada: las ventas siguen pendientes. Sin promedio, la entrada sin costo sigue dando 409
+  `unit_cost_required` (N6).
+- **Cuánto y a quién.** Con `Q0` la existencia antes de la entrada, `q` su cantidad y `c` su costo, la entrada cubre
+  `min(q, max(0, −Q0), pendiente total)` unidades. Se reparten FIFO entre las salidas pendientes de esa variante y
+  almacén, en el orden del kardex (`sequence`, que sigue la fecha). Cada tramo guarda cantidad, costo `c` e importe
+  `redondear(cantidad × c, 2)`.
+- **El libro no cambia.** Ningún movimiento se edita: la resolución es un registro aparte
+  (`inventory_cost_resolutions`) que liga la salida con la entrada que la costeó.
+- **Promedio después de la entrada.** Sin cambio de fórmula: si `Q0 ≤ 0` el promedio pasa a `c`. Las unidades que
+  cubren el negativo ya salieron a `c` y las que quedan también valen `c`.
+- **Costo de la venta.** `unitCost` de la partida: el de la salida; si salió sin costo y las entradas cubrieron toda la
+  cantidad, `redondear(Σ cantidad × costo / Σ cantidad, 4)` (`costStatus: resolved`); si falta, `null`
+  (`partial` o `pending`), nunca 0.
+- **Cancelar una venta pendiente.** La cancelación entra al costo resuelto de su salida; si no hay ninguno, sin costo
+  (N10). Con resolución parcial, todas las unidades regresan al costo resuelto (aproximación: la parte pendiente nunca
+  tuvo costo).
+- **Dónde se ve.** "Costo pendiente" en Existencias (`costPending=true`, `costPendingQuantity`) y en el kardex: la
+  venta muestra el costo resuelto y de qué entrada vino; la entrada, qué ventas costeó.
+- **Reportes.** El corte de caja no muestra costos y no cambia. El módulo de reportes usará como costo de ventas
+  `costo de la partida × cantidad` o, si la partida salió sin costo, la suma de los importes de sus resoluciones, y
+  marcará el resto como pendiente.
+- **Datos ya registrados.** No hay script retroactivo: las ventas sin costo que ya existían (en desarrollo, dos de
+  `DEMOB-MAN-01` en `demo-b`, sin entradas posteriores) se resuelven solas con la próxima entrada con costo. Una venta
+  sin costo cuya entrada posterior ya se registró antes de este cambio queda pendiente (no se recostea hacia atrás).
+
+Ejemplos (variante en pza, almacén que admite negativos, saldo inicial 0 sin promedio):
+
+| # | Secuencia | Resolución | Saldo final | Costo de la venta |
+| --- | --- | --- | --- | --- |
+| A | venta 3 → existencia inicial 10 a 12.0000 | 3 a 12.0000 = 36.00 | 7 a 12.0000, valor 84.00 (120.00 − 36.00) | 12.0000 c/u, resuelto |
+| B | venta 5 → entrada 2 a 10.0000 → entrada 6 a 12.0000 | 2 a 10.0000 = 20.00; luego 3 a 12.0000 = 36.00 | tras la 1.ª: −3 a 10.0000, pendiente 3; final 3 a 12.0000 = 36.00 (20 + 72 − 56) | 56.00 → 11.2000 c/u, resuelto |
+| C | venta 5 → entrada 2 a 10.0000 → corrección de 4 sin costo | 2 a 10.0000; la corrección no resuelve | 1 a 10.0000, pendiente 3 | `null`, parcial |
+| D | venta A 2, venta B 3 → entrada 4 a 12.0000 | A 2 a 12.0000; B 2 a 12.0000 (FIFO) | −1 a 12.0000, pendiente 1 (B) | A 12.0000, resuelto; B `null`, parcial |
+| E | venta A 2, venta B 3 → cancelar A → entrada 10 a 12.0000 | B 3 a 12.0000 (A cancelada no cuenta) | 7 a 12.0000 | B 12.0000, resuelto |
+| F | venta 3 → entrada 10 a 12.0000 → cancelar la venta | 3 a 12.0000; la cancelación entra a 12.0000 | 10 a 12.0000 | venta cancelada |
+
+La conciliación (`npm run inventory:reconcile`) comprueba además cada tramo: la salida es una venta sin costo, la
+entrada es posterior y con costo, el costo es el de la entrada, el importe cuadra, ninguna venta se resuelve por más de
+lo vendido y ninguna entrada costea más de lo que cubrió del negativo. Con eso, el valor resuelto de cada venta es la
+suma de sus importes, y en los ejemplos `Σ valor de entradas − Σ costo de ventas = existencia × promedio`.
 
 **Existencia inicial después de vender.** Si una variante solo tiene movimientos de venta o de cancelación en un
 almacén (se vendió antes de capturar nada), todavía se le puede registrar la existencia inicial (`initial_stock`). Ej.:

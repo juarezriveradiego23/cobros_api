@@ -40,6 +40,9 @@ Las reglas de negocio están en [`../04-business-rules/ventas.md`](../04-busines
 | `GET /payments/pending-transfers` | `payments.verify` | — | 200 página de `PendingTransfer` |
 | `POST /payments/:id/verify` (`Idempotency-Key`) | `payments.verify` | solo `pending_verification`; sin cuerpo | 200 `PaymentView` |
 | `POST /payments/:id/reject` (`Idempotency-Key`) | `payments.verify` | `{ reason }` obligatorio | 200 `PaymentView` |
+| `GET /refunds?status&method&from&to` | `payments.refund` | — | 200 página de `RefundView` |
+| `POST /refunds/:id/complete` (`Idempotency-Key`) | `payments.refund` | solo `pending`; `{ method, reference?, notes? }` | 200 `RefundView` |
+| `POST /refunds/:id/reject` (`Idempotency-Key`) | `payments.refund` | solo `pending`; `{ reason }` obligatorio | 200 `RefundView` |
 | `GET /cash-registers?branchId&includeInactive` | cualquiera de `cash.open`, `cash_registers.manage`, `reports.cash` | `includeInactive=true` exige `cash_registers.manage` (si no, 403) | 200 `CashRegisterView[]` (sin paginar) |
 | `GET /cash-registers/:id` | igual | — | 200 `CashRegisterView` |
 | `POST /cash-registers` | `cash_registers.manage` | — | 201 `CashRegisterView` |
@@ -94,6 +97,17 @@ Sin token, todas responden 401. Una ruta con permisos alternativos usa `@Require
 
 `{ "reason": "1 a 200 caracteres", "supervisor": { "username", "pin" } }` (`supervisor` opcional).
 
+### Reembolsos (`POST /refunds/:id/complete` y `/reject`)
+
+- Completar: `{ "method": "transfer" | "cash", "reference"?: "1 a 64", "notes"?: "1 a 500" }` (textos con `trim`).
+  Con `transfer` la referencia (clave de rastreo de la devolución) es obligatoria; con `cash` es opcional (folio o
+  recibo). Completar "en efectivo" **no mueve ninguna caja**: si el dinero sale de una caja abierta, el cajero
+  registra además un retiro en su sesión.
+- Rechazar ("no procede"): `{ "reason": "1 a 200" }`.
+- No dependen de que la sesión de la venta siga abierta. Hoy solo la transferencia verificada de una venta cancelada
+  crea un reembolso pendiente; el efectivo de la cancelación nace `completed` (completarlo → 409
+  `invalid_refund_state`) y la tarjeta se anula sin reembolso.
+
 ### Cajas
 
 - `POST /cash-registers`: `{ code, name, branchId, warehouseId? }`. `code` `^[a-z0-9_-]{1,16}$` (se pasa a
@@ -127,6 +141,12 @@ GET /sales?from&to&cashRegisterId&cashSessionId&status&paymentMethod&hasRejected
 GET /payments/pending-transfers?branchId&cashRegisterId&from&to
   Solo transferencias pending_verification. from/to sobre la fecha del pago. Orden: createdAt asc (las más viejas
   primero).
+
+GET /refunds?status&method&from&to
+  status            pending (por defecto) | completed | rejected
+  method            cash | transfer   (forma del pago original)
+  from/to sobre la fecha de la cancelación. Orden: pending, createdAt asc (los más viejos primero); completed y
+  rejected, createdAt desc. Incluye los reembolsos en efectivo de las cancelaciones (ya completed).
 
 GET /cash-sessions?status&cashRegisterId&cashierId&from&to
   status open | closed; from/to sobre openedAt. Sin reports.cash, siempre las propias. Orden: openedAt desc.
@@ -176,18 +196,23 @@ interface PaymentView {
   id: string; line: number; method: 'cash' | 'card' | 'transfer'; methodName: string; amount: Amount;
   tendered: Amount; changeAmount: Amount; reference: string | null;
   status: 'completed' | 'pending_verification' | 'verified' | 'rejected' | 'voided' | 'cancelled' | 'refunded'
-    | 'refund_pending';
+    | 'refund_pending' | 'refund_rejected';
   statusChangedAt: string;
 }
 interface SaleDetail {
   id: string; folio: string; status: 'completed' | 'cancelled'; origin: 'pos'; createdAt: string;
   clientCreatedAt: string | null; deviceId: string | null; branch: Ref; cashRegister: Ref;
   cashSession: { id: string; isOpen: boolean }; warehouse: Ref; cashier: CashierRef; customer: null;
-  lines: (Omit<QuoteLine, 'onHand'> & { unitCost?: string | null })[];  // unitCost solo con inventory.read_costs
+  // Con inventory.read_costs: unitCost efectivo (el de la salida; si salió sin costo, el resuelto cuando las entradas
+  // cubrieron toda la cantidad; si no, null, nunca "0") y costStatus.
+  lines: (Omit<QuoteLine, 'onHand'> & {
+    unitCost?: string | null; costStatus?: 'costed' | 'resolved' | 'partial' | 'pending' })[];
   globalDiscount: Discount | null; subtotal: Amount; discountTotal: Amount; taxTotal: Amount; total: Amount;
   cashReceived: Amount; changeAmount: Amount; taxDetails: Quote['taxDetails']; payments: PaymentView[];
+  refunds: SaleRefund[];                                 // los de la cancelación, por pago
   balanceDue: Amount;                                    // Σ pagos rechazados
-  flags: { hasRejectedPayment: boolean; hasPendingTransfer: boolean };
+  flags: { hasRejectedPayment: boolean; hasPendingTransfer: boolean;
+           hasPendingRefund: boolean };                  // algún pago en refund_pending
   discountAuthorization: { authorizedBy: UserRef; maxDiscountPercent: Percent; limitPercent: Percent } | null;
   cancellation: { cancelledAt: string; cancelledBy: UserRef; authorizedBy: UserRef; reason: string } | null;
   ticket: { tradeName: string; footer: string | null; branchName: string; address: string | null;
@@ -202,6 +227,19 @@ interface PendingTransfer {
   cashRegister: { id: string; name: string }; cashier: UserRef; amount: Amount; reference: string;
 }
 // verify / reject responden PaymentView + { saleId, folio }.
+interface SaleRefund {
+  id: string; paymentId: string; paymentLine: number; method: 'cash' | 'transfer'; amount: Amount;
+  status: 'pending' | 'completed' | 'rejected';
+  completionMethod: 'transfer' | 'cash' | null;         // null en el efectivo de la cancelación
+  completionReference: string | null; completedAt: string | null;
+  rejectedAt: string | null; rejectionReason: string | null;
+}
+interface RefundView extends SaleRefund {
+  saleId: string; folio: string; reason: string;         // motivo de la cancelación
+  createdAt: string; createdBy: UserRef; branch: { id: string; name: string };
+  cashRegister: { id: string; name: string }; paymentReference: string | null;
+  completionNotes: string | null; completedBy: UserRef | null; rejectedBy: UserRef | null;
+}
 
 interface CashRegisterView {
   id: string; code: string; name: string; isActive: boolean; deactivatedAt: string | null; branch: Ref;
@@ -241,8 +279,8 @@ interface TicketSettings {
 
 ## Idempotencia
 
-- Confirmar y cancelar ventas, abrir y cerrar sesión, entradas y retiros, verificar y rechazar pagos exigen la
-  cabecera `Idempotency-Key` con un UUID (400 `validation_failed` si falta).
+- Confirmar y cancelar ventas, abrir y cerrar sesión, entradas y retiros, verificar y rechazar pagos, completar y
+  rechazar reembolsos exigen la cabecera `Idempotency-Key` con un UUID (400 `validation_failed` si falta).
 - Una clave por confirmación del usuario. Si la petición falla por red, el reintento usa **la misma** clave.
 - La repetición (misma clave, mismo usuario, mismo cuerpo) responde el mismo código y cuerpo con la cabecera
   `Idempotent-Replayed: true`, sin escribir nada. En confirmar y cancelar la repetición se detecta antes de
@@ -292,6 +330,8 @@ intento; cinco seguidos lo bloquean 15 minutos (también para iniciar sesión). 
 | `sale_already_cancelled` | 409 | La venta ya está cancelada | — |
 | `payment_not_found` | 404 | Pago inexistente o de otra organización | — |
 | `invalid_payment_state` | 409 | El pago no es una transferencia pendiente | `status` |
+| `refund_not_found` | 404 | Reembolso inexistente o de otra organización | — |
+| `invalid_refund_state` | 409 | El reembolso ya no está `pending` (completado, rechazado o el efectivo de la cancelación); también el segundo de dos completar simultáneos | `status` |
 | `cash_register_not_found` | 404 | Caja de la ruta inexistente o de otra organización | — |
 | `cash_register_code_taken` | 409 | Código de caja repetido | — |
 | `cash_register_in_use` | 409 | Desactivar o cambiar el almacén con una sesión abierta | — |

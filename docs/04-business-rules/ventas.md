@@ -130,7 +130,7 @@ D: 89.10 / 1.16 = 76.8103 → base 76.81, IVA 12.29. E: 0.05 × 10 % = 0.005 →
 | --- | --- | --- | --- |
 | Efectivo | `completed` | — | `refunded`, con reembolso y salida de efectivo |
 | Tarjeta | `completed` | — | `voided` (hay que anularla también en la terminal) |
-| Transferencia | `pending_verification` | `verified` o `rejected` (con motivo) | pendiente → `cancelled`; verificada → `refund_pending` con reembolso pendiente; rechazada → sin cambio |
+| Transferencia | `pending_verification` | `verified` o `rejected` (con motivo) | pendiente → `cancelled`; verificada → `refund_pending` con reembolso pendiente (después `refunded` o `refund_rejected`, ver "Reembolsos"); rechazada → sin cambio |
 
 - Verificar o rechazar exige `payments.verify` (Gerente, Administrador) y no depende de que la sesión siga abierta.
   Solo se decide una transferencia pendiente; otra vez → 409 `invalid_payment_state`.
@@ -144,10 +144,40 @@ D: 89.10 / 1.16 = 76.8103 → base 76.81, IVA 12.29. E: 0.05 × 10 % = 0.005 →
   permiso; si no, 403 `cancel_authorization_required`. El motivo es obligatorio (1 a 200).
 - Solo mientras la **sesión de la venta siga abierta** (si no, 409 `cash_session_closed`). Una venta ya cancelada →
   409 `sale_already_cancelled`.
-- Efectos: cada partida regresa al almacén con una entrada `sale_cancellation` al costo de la salida original (sin
-  costo si la salida no lo tuvo); el efectivo aplicado sale de la caja (puede dejar el esperado en negativo); los
+- Efectos: cada partida regresa al almacén con una entrada `sale_cancellation` al costo de la salida original (si la
+  salida no lo tuvo, al costo resuelto o, si ninguna entrada la costeó, sin costo; ver inventario.md); el efectivo aplicado sale de la caja (puede dejar el esperado en negativo); los
   pagos cambian según la tabla de arriba; la venta queda `cancelled` con quién canceló, quién autorizó y el motivo.
   El folio no se libera. Se audita `sales.cancelled`.
+
+## Reembolsos
+
+Cancelar una venta deja un registro en `refunds` por cada pago que hay que devolver:
+
+| Pago al cancelar | Reembolso | Qué pasa después |
+| --- | --- | --- |
+| Efectivo | `completed` al cancelar | El efectivo aplicado sale de la caja (`cash_movements` `sale_cancellation`, puede dejar el esperado en negativo). Sin cambio respecto a antes. |
+| Tarjeta | ninguno | El pago pasa a `voided`; hay que anular el cargo en la terminal. |
+| Transferencia por verificar | ninguno | El pago pasa a `cancelled`: el dinero no se había confirmado. |
+| Transferencia verificada | `pending` | El pago queda `refund_pending` hasta completar o rechazar el reembolso. |
+| Transferencia rechazada | ninguno | Sin cambio. |
+
+- **Quién.** `payments.refund` ("Completar o rechazar reembolsos"): Administrador y Gerente; Cajero y Almacenista no.
+  Es distinto de `payments.verify` (que confirma dinero que entra) para poder darlos por separado.
+- **Completar.** Se captura cómo se devolvió: transferencia de regreso (clave de rastreo obligatoria, 1 a 64) o
+  efectivo (referencia opcional); nota opcional (1 a 500). El reembolso pasa a `completed` y el pago a `refunded`.
+  Completar "en efectivo" no mueve ninguna caja: si el dinero sale de una caja abierta, el cajero registra además
+  un retiro en su sesión.
+- **No procede.** Con motivo (1 a 200): el cliente aceptó otro arreglo, se devolvió por fuera del sistema o se
+  registró por error. El reembolso pasa a `rejected` y el pago a `refund_rejected` (no regresa a `verified`, que se
+  leería como un pago vigente de una venta cancelada).
+- **Una sola vez.** Solo se decide un reembolso `pending`; otra vez → 409 `invalid_refund_state`. Dos decisiones a la
+  vez se serializan en la venta: una gana y la otra recibe 409. Con la misma `Idempotency-Key` y el mismo cuerpo la
+  segunda es una repetición.
+- No dependen de que la sesión de la venta siga abierta. Cada decisión deja un evento en `payment_transactions`
+  (`refunded` o `refund_rejected`) y auditoría (`refunds.completed` con la referencia enmascarada, o
+  `refunds.rejected` con el motivo; las notas no se auditan).
+- **Dónde se ve.** "Reembolsos" en la app (con filtro de estado) para quien tiene el permiso; el detalle de la venta
+  y su ticket muestran el estado de cada reembolso; el listado de ventas marca las que esperan uno.
 
 ## Existencias al vender
 

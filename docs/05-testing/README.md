@@ -106,7 +106,7 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
 | `catalog-images.e2e-spec.ts` | Imágenes con `InMemoryDisk`: JPEG/PNG/WebP, 415, 413, 409 y 400 sin fila ni objeto, contenido con `ETag` y 304, reordenar, principal y quitar |
 | `storage-s3.e2e-spec.ts` | MinIO real: ida y vuelta, GET anónimo 403, almacenamiento caído → 503 con el catálogo respondiendo, logs sin credenciales S3, firmas ni tokens |
 | `logs.e2e-spec.ts` | Logs sin secretos, también al aplicar un ajuste y recibir una transferencia, y en una venta con supervisor y referencias de tarjeta y transferencia, un PIN de supervisor incorrecto y una cancelación con supervisor desde el navegador (sin PIN, tokens, cookie ni referencias completas) |
-| `inventory-ledger.e2e-spec.ts` | `InventoryLedgerService` en una transacción ajena: rollback sin movimientos, confirmación, `lines: []`, `purchase_receipt` recalcula el promedio, reservas, trigger del libro, ids en mayúsculas |
+| `inventory-ledger.e2e-spec.ts` | `InventoryLedgerService` en una transacción ajena: rollback sin movimientos, confirmación, `lines: []`, `purchase_receipt` recalcula el promedio, reservas, trigger del libro, ids en mayúsculas, N1/N10 con la resolución del costo y la cancelación sin entrada previa |
 | `inventory-warehouses.e2e-spec.ts` | Almacenes: alta, código repetido, predeterminado, inactivos, desactivar con existencia/transferencias/predeterminado, reactivar, idempotencia |
 | `inventory-adjustments.e2e-spec.ts` | Ajustes: costo promedio por la API, precisión, conteo, existencia inicial, estados y auditoría, negativos, idempotencia de aplicar, costo sin permiso |
 | `inventory-transfers.e2e-spec.ts` | Transferencias: envío y recepción con faltante y su valor, recepción en 0, estados, origen = destino (también con mayúsculas), disponible con reservado |
@@ -123,6 +123,8 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
 | `sales-list.e2e-spec.ts` | Filtros de `GET /sales` y de `GET /payments/pending-transfers` (cada uno, combinados, orden, folio en minúsculas, inválidos → 400) |
 | `sales-cancel.e2e-spec.ts` | Cancelar con Gerente y con supervisor, sin motivo, ya cancelada, sesión cerrada, efectos en efectivo, tarjeta y transferencias, idempotencia |
 | `payments-verify.e2e-spec.ts` | Verificar y rechazar transferencias, filtro de pago rechazado, verificar dos veces → 409, eventos y auditoría |
+| `inventory-cost-resolution.e2e-spec.ts` | Costo de lo vendido sin existencia, ejemplos A–F por HTTP: resolución FIFO por existencia inicial, ajuste con costo, recepción de transferencia y cancelación; entrada sin costo que deja pendiente; venta nunca costeada (`null`, no 0); kardex (`costResolution`, `resolves`), `costPending=true` y detalle (`costStatus`); sin `inventory.read_costs`; trigger de solo inserción y aislamiento; concurrencia (20 ventas en negativo contra una entrada y 5 pares de entradas sobre el mismo negativo) |
+| `refunds.e2e-spec.ts` | Reembolsos: listado y filtros, completar con transferencia (pago `refunded`, evento, auditoría enmascarada, detalle de la venta), repetición con la misma clave, otra clave → 409, 10 pares de completar simultáneos, rechazar, validación, permisos (Cajero y Almacenista 403), aislamiento y el efectivo de la cancelación (sigue saliendo de la caja; completarlo → 409) |
 | `ticket-settings.e2e-spec.ts` | Datos del ticket: edición, auditoría, límites, sucursal ajena, permisos y datos vigentes en el detalle y el corte |
 | `sales-permissions.e2e-spec.ts` | 401 sin token en las 28 rutas nuevas; Almacenista 403 al abrir caja, vender, listar ventas y ver cortes; Cajero 403 al cancelar sin supervisor, verificar, cerrar o ver la sesión ajena y en cajas y ticket; Gerente 403 en cajas y ticket; Cajero no ve ventas ajenas (404) y el Gerente sí; `includeInactive` por rol |
 | `sales-tenancy.e2e-spec.ts` | Aislamiento: 404 en venta, cancelación, sesión, corte, cierre, movimientos, caja, pago y sucursal del ticket de otra organización; 400 con variante, caja, sucursal o almacén ajenos en cuerpos; supervisor de otra organización → 403 sin contar intento; listados sin ids ajenos |
@@ -195,6 +197,12 @@ encendido; `DEMOB-MAN-01` no tiene existencia sembrada.
    - entrada y retiro de efectivo, y un retiro mayor que el esperado (409 `insufficient_cash`);
    - cierre con diferencia y corte (`GET /cash-sessions/:id/report`);
    - con el token de `demo-b`, recursos de `demo` → 404.
+   - costo de lo vendido sin existencia: con `qa-cajero`, vender `DEMOB-MAN-01` en negativo; con `qa-almacen`, un
+     ajuste `correction` de entrada con costo que cubra el negativo; el kardex muestra las ventas con
+     `costResolution.status: resolved` y el ajuste como fuente, y `GET /sales/:id` trae `unitCost` resuelto;
+   - reembolsos: venta con transferencia, `qa-gerente` la verifica y cancela la venta; `GET /refunds` la muestra;
+     `qa-cajero` recibe 403 en `POST /refunds/:id/complete`; `qa-gerente` la completa con referencia (200), la
+     repetición con la misma clave da `Idempotent-Replayed: true` y otra clave 409 `invalid_refund_state`.
 3. Al terminar, aunque un paso falle, cerrar con `qa-admin` cualquier sesión abierta de `demo-b`.
 4. `npm run inventory:reconcile` → 0 diferencias; revisar que el log de la API no tenga PIN, `Bearer `, la cookie
    de refresco ni referencias de pago completas, y detener la API del 3100.

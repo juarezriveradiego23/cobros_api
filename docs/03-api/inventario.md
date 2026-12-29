@@ -37,7 +37,8 @@ kg dan 400 `invalid_quantity_precision`.
 
 Las claves de costo solo aparecen si el usuario tiene `inventory.read_costs`; sin él **se omiten** (no van en
 `null`): `averageCost`, `stockValue`, `unitCost`, `appliedUnitCost`, `averageCostAfter`, `sentUnitCost`,
-`shortageValue`, `shortageValueTotal`. Aplica a existencias, buscador, kardex, ajustes, transferencias y
+`shortageValue`, `shortageValueTotal`, `costResolution`, `resolves`. `costPendingQuantity` es una cantidad, no un
+importe: sale con `inventory.read`. Aplica a existencias, buscador, kardex, ajustes, transferencias y
 `OperationResult` (también en una repetición). Un cuerpo con `unitCost` sin ese permiso responde 403
 `permission_denied` y no guarda nada, en el alta y en la edición. Al editar un ajuste sin ese permiso
 (`PUT /inventory/adjustments/:id`), cada partida sin `unitCost` conserva el costo que ya tenía la partida de la
@@ -64,7 +65,7 @@ Paginación: `page` ≥ 1 (1) y `pageSize` 1–100 (20). Booleanos de query: sol
 | `PATCH /warehouses/:id` | `warehouses.manage` | `{ name?, isDefault?: true }` (al menos uno) | 200 `WarehouseInfo` | 404; 400 `validation_failed` (`isDefault: false`); 409 `invalid_warehouse` (marcar un inactivo) |
 | `POST /warehouses/:id/deactivate` | `warehouses.manage` | — | 200 (idempotente) | 404; 409 `warehouse_is_default`, `warehouse_has_stock`, `warehouse_has_open_transfers`, `warehouse_in_use` (lo usa una caja activa) |
 | `POST /warehouses/:id/reactivate` | `warehouses.manage` | — | 200 (idempotente) | 404; 400 `invalid_branch` |
-| `GET /inventory/stock` | `inventory.read` | `?warehouseId&search&belowMinimum&nonZero&negative&page&pageSize` | 200 `StockPage` | — |
+| `GET /inventory/stock` | `inventory.read` | `?warehouseId&search&belowMinimum&nonZero&negative&costPending&page&pageSize` | 200 `StockPage` | — |
 | `GET /inventory/variants/:variantId/stock` | `inventory.read` | — | 200 `VariantStock` | 404 `variant_not_found` |
 | `GET /inventory/products/:productId/stock` | `inventory.read` | — | 200 `ProductStock` | 404 `product_not_found` |
 | `GET /inventory/warehouses/:warehouseId/variants` | `inventory.read` | `?search&includeInactive&page&pageSize` | 200 `VariantOptionPage` | 404 `warehouse_not_found` |
@@ -124,7 +125,7 @@ unitCost").
 
 | Query | Campos |
 | --- | --- |
-| Existencias | `warehouseId?` (de otra organización → lista vacía), `search?` (1–60), `belowMinimum?`, `nonZero?`, `negative?` (`true`: solo existencia menor que 0) |
+| Existencias | `warehouseId?` (de otra organización → lista vacía), `search?` (1–60), `belowMinimum?`, `nonZero?`, `negative?` (`true`: solo existencia menor que 0), `costPending?` (`true`: solo saldos con ventas pendientes de costo) |
 | Buscador de variantes | `search?`, `includeInactive?` (`false`: solo variantes y productos activos) |
 | Kardex | `from?`, `to?`, `types?` (separados por comas, de los tipos de movimiento), `order?` (`asc` por defecto o `desc`) |
 | Ajustes | `warehouseId?`, `status?` (`draft`/`applied`/`cancelled`), `reason?`, `from?`, `to?` (sobre `createdAt`) |
@@ -162,6 +163,9 @@ interface StockEntry {
   updatedAt: string | null;            // null si no hay fila de saldo
   averageCost?: Cost | null;           // †
   stockValue?: Amount;                 // † ("0.00" sin promedio)
+  // Vendido sin costo que ninguna entrada ha costeado ("0" si no hay). Solo en
+  // StockRow y en el balance del kardex.
+  costPendingQuantity?: Quantity;
 }
 interface StockRow extends StockEntry { inventoryId: string; variant: VariantRef; product: ProductRef; unit: StockUnit }
 interface StockPage { items: StockRow[]; total: number; page: number; pageSize: number }
@@ -184,6 +188,22 @@ interface KardexEntry {
   quantity: Quantity;                  // con signo: "-2"
   onHandAfter: Quantity; document: DocumentRef | null; actor: ActorRef | null;
   unitCost?: Cost | null; averageCostAfter?: Cost | null; // †
+  // Salida de venta sin costo: lo que falta costear ("0" si ya no o si la venta
+  // se canceló); null en los demás renglones.
+  costPendingQuantity: Quantity | null;
+  costResolution?: CostResolution | null; // † solo en la salida de venta sin costo
+  resolves?: CostLink[];               // † solo en entradas: las ventas que costeó ([] si ninguna)
+}
+/** El movimiento del otro lado de un tramo de resolución. */
+interface CostLink {
+  movementId: string; sequence: number; type: MovementType; document: DocumentRef | null;
+  quantity: Quantity; unitCost: Cost; amount: Amount; // amount = round(quantity × unitCost, 2)
+}
+interface CostResolution {
+  status: 'pending' | 'partial' | 'resolved' | 'cancelled';
+  resolvedQuantity: Quantity; pendingQuantity: Quantity;
+  unitCost: Cost | null;               // costo resuelto (Σ q·c / Σ q, 4 decimales) solo con status resolved
+  sources: CostLink[];                 // entradas que la costearon, por sequence
 }
 interface KardexPage {
   variant: VariantRef; product: ProductRef; unit: StockUnit; balance: StockEntry;

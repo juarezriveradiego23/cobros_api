@@ -55,6 +55,11 @@ La cotización (`POST /pos/quote`) corre los pasos 4 a 8 con `CommerceTx.snapsho
   `ledger.record` con `sale_cancellation` al costo de la salida (o sin costo) → efectivo y reembolsos → pagos →
   venta → `commerce_operations` → auditoría.
 - **Verificar / rechazar**: venta `FOR UPDATE` → pago `FOR UPDATE` → clave → estado → evento y auditoría.
+- **Completar / rechazar un reembolso** (`RefundsService.decide`, `refunds.controller.ts`): reembolso sin bloqueo
+  (404 si es de otra organización) → venta `FOR UPDATE` → pago `FOR UPDATE` → reembolso `FOR UPDATE` → clave
+  (`commerce_operations.refund_id`) → estado (`pending`, si no 409 `invalid_refund_state`) → reembolso, pago
+  (`refunded` / `refund_rejected`), evento, clave y auditoría. No depende de la sesión ni mueve la caja. Dos
+  decisiones con claves distintas se serializan en la venta y la segunda ve el reembolso ya decidido (409).
 - **Comandos de caja** (abrir, movimiento, cerrar): **bloqueo → clave → permisos sobre el documento → validaciones →
   estado**. Así una repetición legítima responde lo mismo aunque el estado haya cambiado, y quien no tiene permiso
   recibe 403 antes que un 409 que revelaría el estado.
@@ -67,8 +72,9 @@ Orden global (cada grupo por `id` cuando hay varios):
 
 1. `cash_registers` `FOR UPDATE` (abrir sesión, editar o desactivar caja);
 2. `cash_sessions` `FOR UPDATE` (confirmar, cancelar, movimiento, cierre);
-3. `sales` `FOR UPDATE` (cancelar, verificar o rechazar);
+3. `sales` `FOR UPDATE` (cancelar, verificar o rechazar, decidir un reembolso);
 4. `payments` `FOR UPDATE ORDER BY id`;
+   4b. `refunds` `FOR UPDATE` (decidir un reembolso);
 5. ledger: `products` `FOR SHARE` → `units` `FOR SHARE` → `warehouses` `FOR SHARE` → `inventories`;
 6. `sequences` (folio).
 
@@ -82,6 +88,7 @@ no hay ciclo.
 | Dos aperturas de la misma caja | La caja `FOR UPDATE` las serializa: 201 y 409 `cash_register_busy` |
 | El mismo usuario abre dos cajas a la vez | El índice único parcial por cajero rechaza la segunda (409 `cash_session_already_open`) |
 | Cancelar y verificar la misma transferencia | Se serializan en la venta |
+| Completar el mismo reembolso dos veces a la vez | Se serializan en la venta: un 200 y un 409 `invalid_refund_state` (con la misma clave, una repetición) |
 
 `CommerceTx` copia la política de `InventoryTx`: `timeout` 5 s (15 s en confirmar y cancelar), `maxWait` 5 s, sin
 reintento interno; interbloqueo o conflicto de escritura (P2034, P2010) y transacción expirada (P2028) → 409
