@@ -12,7 +12,9 @@ export type CommerceOperationKind =
   | 'cash_session_close'
   | 'cash_movement'
   | 'payment_verify'
-  | 'payment_reject';
+  | 'payment_reject'
+  | 'refund_complete'
+  | 'refund_reject';
 
 /**
  * Hash de un comando comercial idempotente (design §7.3): SHA-256 hex de

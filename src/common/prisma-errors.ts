@@ -176,6 +176,8 @@ const CONFLICTS: Record<
   inventory_movements_kardex_key: STOCK_CONCURRENT_UPDATE,
   inventory_movements_adjustment_variant_key: STOCK_CONCURRENT_UPDATE,
   inventory_movements_transfer_variant_type_key: STOCK_CONCURRENT_UPDATE,
+  // Dos resoluciones del mismo par salida/entrada: faltó un bloqueo.
+  inventory_cost_resolutions_pair_key: STOCK_CONCURRENT_UPDATE,
   stock_adjustments_org_folio_key: STOCK_CONCURRENT_UPDATE,
   stock_transfers_org_folio_key: STOCK_CONCURRENT_UPDATE,
   stock_adjustment_items_adjustment_variant_key: REPEATED_VARIANTS,
@@ -210,6 +212,7 @@ const CONFLICTS: Record<
   commerce_operations_session_kind_key: SALES_CONCURRENT_UPDATE,
   commerce_operations_cash_movement_key: SALES_CONCURRENT_UPDATE,
   commerce_operations_payment_key: SALES_CONCURRENT_UPDATE,
+  commerce_operations_refund_key: SALES_CONCURRENT_UPDATE,
   sales_org_folio_key: SALES_CONCURRENT_UPDATE,
   sales_org_branch_folio_number_key: SALES_CONCURRENT_UPDATE,
   inventory_movements_sale_variant_type_key: SALES_CONCURRENT_UPDATE,

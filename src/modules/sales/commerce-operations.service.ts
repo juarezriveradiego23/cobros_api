@@ -19,7 +19,8 @@ export type CommerceOperationDocument =
   | { saleId: string }
   | { cashSessionId: string }
   | { cashMovementId: string }
-  | { paymentId: string };
+  | { paymentId: string }
+  | { refundId: string };
 
 /** Lo que `check` necesita: el cliente raíz (comprobación previa) o una transacción. */
 type OperationsClient = Pick<Tx, 'commerceOperation'>;
@@ -83,6 +84,7 @@ export class CommerceOperationsService {
         cashMovementId:
           'cashMovementId' in document ? document.cashMovementId : null,
         paymentId: 'paymentId' in document ? document.paymentId : null,
+        refundId: 'refundId' in document ? document.refundId : null,
         requestHash: key.requestHash,
         createdById: actorId,
       },
