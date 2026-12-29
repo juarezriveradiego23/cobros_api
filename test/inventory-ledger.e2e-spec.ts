@@ -24,7 +24,7 @@ import { insertBareSale } from './support/sales.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 
-/** Entrada de compra (tipo reservado, sin documento): la usan ventas y compras (AC 11). */
+/** Entrada sin documento con costo (sale_return, tipo reservado; D20 de compras). */
 const receipt = (
   variantId: string,
   warehouseId: string,
@@ -33,7 +33,7 @@ const receipt = (
   line?: number,
 ): LedgerLine => ({
   direction: 'inbound',
-  type: 'purchase_receipt',
+  type: 'sale_return',
   variantId,
   warehouseId,
   quantity: d(quantity),
@@ -173,7 +173,7 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
       variantId: variant.id,
       warehouseId,
       sequence: 1,
-      type: 'purchase_receipt',
+      type: 'sale_return',
       line: 1,
     });
     expect(movements[0].quantity.toFixed(3)).toBe('5.000');
@@ -240,7 +240,7 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
     expect(error).not.toBeInstanceOf(HttpException);
   });
 
-  it('purchase_receipt sin documento suma y recalcula el promedio (AC 11)', async () => {
+  it('sale_return sin documento suma y recalcula el promedio (AC 11)', async () => {
     const variant = await newVariant();
     await record([receipt(variant.id, warehouseId, '3', '10.0000')]);
     const { movements, balances } = await record([
@@ -499,7 +499,7 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
           record([
             {
               direction: 'inbound',
-              type: 'purchase_receipt',
+              type: 'sale_return',
               variantId: variant.id,
               warehouseId,
               quantity: d('1'),
