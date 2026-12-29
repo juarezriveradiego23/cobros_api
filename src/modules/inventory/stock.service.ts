@@ -67,6 +67,14 @@ const BALANCE_SELECT = {
 } as const;
 
 const DOCUMENT_SELECT = { select: { id: true, folio: true } } as const;
+/** Recepción de compra con su orden (kardex, design §5.10). */
+const GOODS_RECEIPT_SELECT = {
+  select: {
+    id: true,
+    folio: true,
+    purchaseOrder: { select: { id: true, folio: true } },
+  },
+} as const;
 
 /** El movimiento del otro lado de una resolución de costo, con su documento. */
 const LINKED_MOVEMENT_SELECT = {
@@ -76,6 +84,7 @@ const LINKED_MOVEMENT_SELECT = {
   adjustment: DOCUMENT_SELECT,
   transfer: DOCUMENT_SELECT,
   sale: DOCUMENT_SELECT,
+  goodsReceipt: GOODS_RECEIPT_SELECT,
 } as const;
 
 /**
@@ -262,6 +271,7 @@ export class StockService {
             adjustment: DOCUMENT_SELECT,
             transfer: DOCUMENT_SELECT,
             sale: { select: { id: true, folio: true, status: true } },
+            goodsReceipt: GOODS_RECEIPT_SELECT,
           },
           orderBy: { sequence: query.order },
           skip: (query.page - 1) * query.pageSize,

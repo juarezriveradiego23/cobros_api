@@ -23,9 +23,9 @@ import {
   TransferDto,
   TransfersQuery,
 } from './dto/transfers.dto.js';
+import { respond } from './command-response.js';
 import { IdempotencyKey } from './idempotency-key.decorator.js';
 import type {
-  CommandOutcome,
   OperationResult,
   TransferDetail,
   TransferPage,
@@ -129,15 +129,4 @@ export class TransfersController {
   ): Promise<TransferDetail> {
     return this.transfers.cancel(actor, id, auditRequestContext(req));
   }
-}
-
-/** `Idempotent-Replayed: true` solo en la repetición; el cuerpo nunca lleva `replayed`. */
-function respond<T>(
-  res: Response,
-  { result, replayed }: CommandOutcome<T>,
-): OperationResult<T> {
-  if (replayed) {
-    res.setHeader('Idempotent-Replayed', 'true');
-  }
-  return result;
 }

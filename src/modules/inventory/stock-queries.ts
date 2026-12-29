@@ -1,4 +1,4 @@
-import { Prisma } from '../../generated/prisma/client.js';
+import { Prisma, type TaxProfile } from '../../generated/prisma/client.js';
 import { escapeLike } from '../../common/escape-like.js';
 import { normalizeSearchText } from '../catalog/domain/search-text.js';
 import type {
@@ -186,6 +186,7 @@ export interface VariantOptionsFilter {
 }
 
 interface VariantOptionSqlRow extends VariantColumns {
+  tax_profile: TaxProfile;
   primary_barcode: string | null;
   on_hand: Decimal;
   reserved_quantity: Decimal;
@@ -219,6 +220,7 @@ export async function listVariantOptions(
   const [rows, [{ total }]] = await Promise.all([
     client.$queryRaw<VariantOptionSqlRow[]>`
       SELECT ${VARIANT_COLUMNS},
+             p.tax_profile::text AS tax_profile,
              (SELECT b.code FROM barcodes b
               WHERE b.organization_id = v.organization_id AND b.variant_id = v.id AND b.is_primary
               LIMIT 1) AS primary_barcode,
@@ -236,6 +238,7 @@ export async function listVariantOptions(
     total,
     rows: rows.map((row) => ({
       variant: toVariantRow(row),
+      taxProfile: row.tax_profile,
       primaryBarcode: row.primary_barcode,
       onHand: decimal(row.on_hand),
       reservedQuantity: decimal(row.reserved_quantity),

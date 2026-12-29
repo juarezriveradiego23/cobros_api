@@ -81,13 +81,15 @@ export type LedgerLine =
 
 /**
  * Exactamente uno: `adjustmentId` para los tipos de ajuste, `transferId` para
- * los de transferencia, `saleId` para `sale` y `sale_cancellation`; ninguno
- * para los reservados (CHECK `inventory_movements_source_check`).
+ * los de transferencia, `saleId` para `sale` y `sale_cancellation`,
+ * `goodsReceiptId` para `purchase_receipt`; ninguno para los reservados
+ * `sale_return` y `supplier_return` (CHECK `inventory_movements_source_check`).
  */
 export interface MovementSource {
   adjustmentId?: string;
   transferId?: string;
   saleId?: string;
+  goodsReceiptId?: string;
 }
 
 export interface RecordMovementsInput {
@@ -168,6 +170,9 @@ const SALE_TYPES: ReadonlySet<InventoryMovementType> = new Set([
   'sale',
   'sale_cancellation',
 ]);
+const PURCHASE_TYPES: ReadonlySet<InventoryMovementType> = new Set([
+  'purchase_receipt',
+]);
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -187,13 +192,16 @@ function assertSource(type: InventoryMovementType, source: MovementSource) {
   const hasAdjustment = source.adjustmentId !== undefined;
   const hasTransfer = source.transferId !== undefined;
   const hasSale = source.saleId !== undefined;
+  const hasReceipt = source.goodsReceiptId !== undefined;
   const ok = ADJUSTMENT_TYPES.has(type)
-    ? hasAdjustment && !hasTransfer && !hasSale
+    ? hasAdjustment && !hasTransfer && !hasSale && !hasReceipt
     : TRANSFER_TYPES.has(type)
-      ? hasTransfer && !hasAdjustment && !hasSale
+      ? hasTransfer && !hasAdjustment && !hasSale && !hasReceipt
       : SALE_TYPES.has(type)
-        ? hasSale && !hasAdjustment && !hasTransfer
-        : !hasAdjustment && !hasTransfer && !hasSale;
+        ? hasSale && !hasAdjustment && !hasTransfer && !hasReceipt
+        : PURCHASE_TYPES.has(type)
+          ? hasReceipt && !hasAdjustment && !hasTransfer && !hasSale
+          : !hasAdjustment && !hasTransfer && !hasSale && !hasReceipt;
   if (!ok) {
     throw new Error(
       `InventoryLedgerService: source incoherente con el tipo ${type}`,
@@ -594,6 +602,7 @@ export class InventoryLedgerService {
         adjustmentId: input.source.adjustmentId ?? null,
         transferId: input.source.transferId ?? null,
         saleId: input.source.saleId ?? null,
+        goodsReceiptId: input.source.goodsReceiptId ?? null,
         createdById: input.actorId,
       });
     }

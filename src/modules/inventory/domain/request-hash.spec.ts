@@ -36,6 +36,16 @@ describe('operationHash', () => {
     ).not.toBe(base);
   });
 
+  it('documentId null (recepción directa): hash válido y distinto de un documento', () => {
+    const direct = operationHash('purchase_receive_direct', null, { a: 1 });
+    expect(direct).toMatch(/^[0-9a-f]{64}$/);
+    expect(direct).toBe(
+      operationHash('purchase_receive_direct', null, { a: 1 }),
+    );
+    expect(direct).not.toBe(
+      operationHash('purchase_receive_direct', DOC, { a: 1 }),
+    );
+  });
   it('el documento en mayúsculas da el mismo hash', () => {
     expect(operationHash('transfer_send', DOC.toUpperCase(), null)).toBe(
       operationHash('transfer_send', DOC, null),

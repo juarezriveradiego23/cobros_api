@@ -452,6 +452,7 @@ describe('inventory-mappers', () => {
         adjustment: null,
         transfer: { id: 't1', folio: 'TR-000001' },
         sale: null,
+        goodsReceipt: null,
         createdBy: { id: 'u1', username: 'admin' },
       };
       const entry = toKardexEntry(base, 3, false);
@@ -479,6 +480,7 @@ describe('inventory-mappers', () => {
           adjustment: null,
           transfer: null,
           sale: { id: 's1', folio: 'MATRIZ-000001' },
+          goodsReceipt: null,
           createdBy: null,
         },
         0,
@@ -517,6 +519,7 @@ describe('inventory-mappers', () => {
         adjustment: null,
         transfer: null,
         sale: { id: 's1', folio: 'MATRIZ-000002', status },
+        goodsReceipt: null,
         createdBy: null,
       });
       const slice = (
@@ -536,6 +539,7 @@ describe('inventory-mappers', () => {
           adjustment: { id: `a-${id}`, folio: `AJ-00000${sequence}` },
           transfer: null,
           sale: null,
+          goodsReceipt: null,
         },
       });
 
@@ -606,6 +610,7 @@ describe('inventory-mappers', () => {
           adjustment: { id: 'a1', folio: 'AJ-000002' },
           transfer: null,
           sale: null,
+          goodsReceipt: null,
           createdBy: null,
         };
         const sale = {
@@ -617,6 +622,7 @@ describe('inventory-mappers', () => {
             adjustment: null,
             transfer: null,
             sale: { id: 's1', folio: 'MATRIZ-000002' },
+            goodsReceipt: null,
           },
         };
         const entry = toKardexEntry(inbound, 0, true, [sale]);
