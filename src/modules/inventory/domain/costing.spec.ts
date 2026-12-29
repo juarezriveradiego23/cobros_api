@@ -1,6 +1,8 @@
 import { Prisma } from '../../../generated/prisma/client.js';
 import {
+  allocateCostResolution,
   parseUnitCost,
+  resolvedUnitCost,
   planInbound,
   planInboundWithoutCost,
   planOutbound,
@@ -342,6 +344,162 @@ describe('existencias negativas y costo (tabla N1–N11 de design §12.2)', () =
       cost: '10.0000',
       average: '10.0000',
     });
+  });
+});
+
+describe('costo de lo vendido sin existencia (ejemplos A–F)', () => {
+  const pending = (
+    ...rows: [movementId: string, sequence: number, quantity: string][]
+  ) =>
+    rows.map(([movementId, sequence, quantity]) => ({
+      movementId,
+      sequence,
+      pendingQuantity: d(quantity),
+    }));
+  /** Tramos como texto: cantidad 3 decimales, costo 4, importe 2. */
+  function allocate(
+    onHandBefore: string,
+    quantity: string,
+    unitCost: string,
+    rows: ReturnType<typeof pending>,
+  ) {
+    return allocateCostResolution({
+      onHandBefore: d(onHandBefore),
+      quantity: d(quantity),
+      unitCost: d(unitCost),
+      pending: rows,
+    }).map((a) => [
+      a.movementId,
+      a.quantity.toFixed(3),
+      a.unitCost.toFixed(4),
+      a.amount.toFixed(2),
+    ]);
+  }
+
+  it('A: venta 3 → existencia inicial 10 a 12 → 3 a 12 (36.00); saldo 7 a 12, valor 84.00', () => {
+    expect(allocate('-3', '10', '12.0000', pending(['v', 1, '3']))).toEqual([
+      ['v', '3.000', '12.0000', '36.00'],
+    ]);
+    const after = inbound(balance('-3', null), '10', '12.0000');
+    expect(after).toEqual({
+      onHand: '7.000',
+      cost: '12.0000',
+      average: '12.0000',
+    });
+    expect(stockValue(d('7'), d('12.0000')).toFixed(2)).toBe('84.00');
+    // Igualdad de valor: entradas − costo de lo vendido = saldo × promedio.
+    expect(d('120.00').minus(d('36.00')).toFixed(2)).toBe('84.00');
+  });
+
+  it('B: venta 5 → 2 a 10 → 6 a 12: tramos 20.00 y 36.00; 11.2000 c/u', () => {
+    const first = allocate('-5', '2', '10.0000', pending(['v', 1, '5']));
+    expect(first).toEqual([['v', '2.000', '10.0000', '20.00']]);
+    expect(inbound(balance('-5', null), '2', '10.0000')).toMatchObject({
+      onHand: '-3.000',
+      average: '10.0000',
+    });
+    const second = allocate('-3', '6', '12.0000', pending(['v', 1, '3']));
+    expect(second).toEqual([['v', '3.000', '12.0000', '36.00']]);
+    expect(inbound(balance('-3', '10.0000'), '6', '12.0000')).toMatchObject({
+      onHand: '3.000',
+      average: '12.0000',
+    });
+    expect(
+      resolvedUnitCost([
+        { quantity: d('2'), unitCost: d('10.0000') },
+        { quantity: d('3'), unitCost: d('12.0000') },
+      ])?.toFixed(4),
+    ).toBe('11.2000');
+    // 20 + 72 − 56 = 36.00 = 3 × 12.
+    expect(d('92.00').minus(d('56.00')).toFixed(2)).toBe('36.00');
+  });
+
+  it('C: la corrección sin costo no resuelve: queda 1 a 10, pendiente 3', () => {
+    expect(allocate('-5', '2', '10.0000', pending(['v', 1, '5']))).toEqual([
+      ['v', '2.000', '10.0000', '20.00'],
+    ]);
+    // La entrada sin costo sale al promedio (no es costo del documento).
+    expect(inbound(balance('-3', '10.0000'), '4', null)).toEqual({
+      onHand: '1.000',
+      cost: '10.0000',
+      average: '10.0000',
+    });
+  });
+
+  it('D: venta A 2, venta B 3 → entrada 4 a 12: A 2 y B 2 (FIFO), B pendiente 1', () => {
+    expect(
+      allocate('-5', '4', '12.0000', pending(['b', 2, '3'], ['a', 1, '2'])),
+    ).toEqual([
+      ['a', '2.000', '12.0000', '24.00'],
+      ['b', '2.000', '12.0000', '24.00'],
+    ]);
+    expect(inbound(balance('-5', null), '4', '12.0000')).toMatchObject({
+      onHand: '-1.000',
+      average: '12.0000',
+    });
+  });
+
+  it('E: A cancelada no cuenta: la entrada 10 a 12 costea solo B (3)', () => {
+    // La cancelación de A entra sin costo: −5 + 2 = −3.
+    const cancelled = planInboundWithoutCost(balance('-5', null), d('2'));
+    expect(cancelled.onHandAfter.toFixed(3)).toBe('-3.000');
+    expect(allocate('-3', '10', '12.0000', pending(['b', 2, '3']))).toEqual([
+      ['b', '3.000', '12.0000', '36.00'],
+    ]);
+    expect(inbound(balance('-3', null), '10', '12.0000')).toMatchObject({
+      onHand: '7.000',
+      average: '12.0000',
+    });
+  });
+
+  it('F: venta 3 → entrada 10 a 12 → cancelar: entra a 12; saldo 10 a 12', () => {
+    const cost = resolvedUnitCost([{ quantity: d('3'), unitCost: d('12') }]);
+    expect(cost?.toFixed(4)).toBe('12.0000');
+    expect(inbound(balance('7', '12.0000'), '3', cost!.toFixed())).toEqual({
+      onHand: '10.000',
+      cost: '12.0000',
+      average: '12.0000',
+    });
+  });
+
+  it('la cobertura se limita por −Q0, por la cantidad y por el pendiente', () => {
+    // −Q0 = 2 (otras 3 salieron con promedio, N2): solo 2.
+    expect(allocate('-2', '10', '5.0000', pending(['v', 1, '5']))).toEqual([
+      ['v', '2.000', '5.0000', '10.00'],
+    ]);
+    // q = 1.
+    expect(allocate('-5', '1', '5.0000', pending(['v', 1, '5']))).toEqual([
+      ['v', '1.000', '5.0000', '5.00'],
+    ]);
+    // Pendiente 2 de un negativo de 5.
+    expect(allocate('-5', '10', '5.0000', pending(['v', 1, '2']))).toEqual([
+      ['v', '2.000', '5.0000', '10.00'],
+    ]);
+  });
+
+  it('sobre existencia ≥ 0 o sin pendientes no hay tramos', () => {
+    expect(allocate('3', '10', '5.0000', pending(['v', 1, '2']))).toEqual([]);
+    expect(allocate('0', '10', '5.0000', pending(['v', 1, '2']))).toEqual([]);
+    expect(allocate('-3', '10', '5.0000', [])).toEqual([]);
+    expect(
+      allocate('-3', '10', '5.0000', pending(['v', 1, '0'], ['w', 2, '3'])),
+    ).toEqual([['w', '3.000', '5.0000', '15.00']]);
+  });
+
+  it('importes a 2 decimales (ROUND_HALF_UP) y kg con 3 decimales', () => {
+    expect(
+      allocate('-1.255', '2', '10.0100', pending(['v', 1, '1.255'])),
+    ).toEqual([['v', '1.255', '10.0100', '12.56']]);
+  });
+
+  it('resolvedUnitCost: 4 decimales y null sin tramos', () => {
+    expect(resolvedUnitCost([])).toBeNull();
+    expect(
+      resolvedUnitCost([
+        { quantity: d('1'), unitCost: d('10') },
+        { quantity: d('2'), unitCost: d('10.01') },
+      ])?.toFixed(4),
+    ).toBe('10.0067');
   });
 });
 
