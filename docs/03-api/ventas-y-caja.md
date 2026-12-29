@@ -204,9 +204,10 @@ interface SaleDetail {
   clientCreatedAt: string | null; deviceId: string | null; branch: Ref; cashRegister: Ref;
   cashSession: { id: string; isOpen: boolean }; warehouse: Ref; cashier: CashierRef; customer: null;
   // Con inventory.read_costs: unitCost efectivo (el de la salida; si salió sin costo, el resuelto cuando las entradas
-  // cubrieron toda la cantidad; si no, null, nunca "0") y costStatus.
+  // cubrieron toda la cantidad; si no, null, nunca "0") y costStatus. Si salió sin costo y la venta está cancelada:
+  // unitCost null y costStatus 'cancelled' (ya no está pendiente, como en el kardex).
   lines: (Omit<QuoteLine, 'onHand'> & {
-    unitCost?: string | null; costStatus?: 'costed' | 'resolved' | 'partial' | 'pending' })[];
+    unitCost?: string | null; costStatus?: 'costed' | 'resolved' | 'partial' | 'pending' | 'cancelled' })[];
   globalDiscount: Discount | null; subtotal: Amount; discountTotal: Amount; taxTotal: Amount; total: Amount;
   cashReceived: Amount; changeAmount: Amount; taxDetails: Quote['taxDetails']; payments: PaymentView[];
   refunds: SaleRefund[];                                 // los de la cancelación, por pago
@@ -264,7 +265,9 @@ interface CashReport {
            discountTotal: Amount };
   payments: { method: string; name: string; count: number; amount: Amount }[];   // las tres formas, aunque en 0
   transfers: { pending: CountAmount; verified: CountAmount; rejected: CountAmount };
-  voided: { cards: CountAmount; transfers: CountAmount };
+  voided: { cards: CountAmount; transfers: CountAmount };  // transfers: las de ventas canceladas en cancelled,
+                                                         // refund_pending, refunded o refund_rejected (decidir
+                                                         // el reembolso no cambia el corte)
   taxDetails: Quote['taxDetails'];
   cash: { openingFloat; cashReceived; changeGiven; cashSales; cashRefunds; deposits; withdrawals; expectedCash };
   movements: Omit<CashMovementView, 'cashSessionId'>[];  // solo entradas y retiros, en orden de creación

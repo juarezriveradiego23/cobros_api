@@ -128,10 +128,18 @@ costo** hasta que una entrada la cubra:
   cubren el negativo ya salieron a `c` y las que quedan también valen `c`.
 - **Costo de la venta.** `unitCost` de la partida: el de la salida; si salió sin costo y las entradas cubrieron toda la
   cantidad, `redondear(Σ cantidad × costo / Σ cantidad, 4)` (`costStatus: resolved`); si falta, `null`
-  (`partial` o `pending`), nunca 0.
+  (`partial` o `pending`), nunca 0. Si la venta se canceló, `null` con `costStatus: cancelled`, como en el kardex.
 - **Cancelar una venta pendiente.** La cancelación entra al costo resuelto de su salida; si no hay ninguno, sin costo
   (N10). Con resolución parcial, todas las unidades regresan al costo resuelto (aproximación: la parte pendiente nunca
   tuvo costo).
+- **Entradas sin costo y ventas N2 intercaladas (aproximación).** La entrada reparte lo que cubre del negativo entre
+  todas las salidas pendientes del saldo, sin ver qué entrada cubrió físicamente cada una. Ej.: caso C (venta 5 →
+  entrada 2 a 10.0000 → corrección de 4 sin costo) deja 1 a 10.0000 y la venta pendiente en 3. Si luego se venden 3,
+  la venta sale al promedio 10.0000 (N2, costo provisional) y el saldo queda en −2. Una entrada de 10 a 12.0000 cubre
+  `min(10, 2, 3) = 2` y los asigna FIFO a la venta vieja (2 a 12.0000 = 24.00; queda parcial con 1 pendiente), aunque
+  la corrección sin costo ya había cubierto esas unidades. La venta nueva conserva su 10.0000. Saldo final 8 a
+  12.0000. La conciliación cuadra porque solo limita cantidades; el costo de 12.0000 queda en una venta que no causó
+  ese negativo.
 - **Dónde se ve.** "Costo pendiente" en Existencias (`costPending=true`, `costPendingQuantity`) y en el kardex: la
   venta muestra el costo resuelto y de qué entrada vino; la entrada, qué ventas costeó.
 - **Reportes.** El corte de caja no muestra costos y no cambia. El módulo de reportes usará como costo de ventas

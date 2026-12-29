@@ -324,6 +324,33 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
     });
   });
 
+  it('C y luego N2 (aproximación documentada): la entrada con costo resuelve la venta vieja, no la nueva', async () => {
+    const v = await sellable();
+    const old = await sell(v.id, '5');
+    await inbound(v.id, '2', '10.0000');
+    await inbound(v.id, '4');
+    // Saldo 1 a 10.0000: la venta de 3 deja −2 y sale al promedio (N2).
+    const n2 = await sell(v.id, '3');
+    expect(await saleLine(n2)).toMatchObject({
+      unitCost: '10.0000',
+      costStatus: 'costed',
+    });
+    await inbound(v.id, '10', '12.0000');
+    // Cubre min(10, 2, 3) = 2 y van FIFO a la venta vieja.
+    expect(await resolutionsOf(old)).toEqual([
+      ['2.000', '10.0000', '20.00', 'adjustment_in'],
+      ['2.000', '12.0000', '24.00', 'adjustment_in'],
+    ]);
+    expect(await resolutionsOf(n2)).toEqual([]);
+    expect(await saleLine(old)).toMatchObject({
+      unitCost: null,
+      costStatus: 'partial',
+    });
+    expect(await saleLine(n2)).toMatchObject({ unitCost: '10.0000' });
+    expect(await balance(v.id)).toEqual(['8.000', '12.0000']);
+    expect((await kardex(v.id)).balance.costPendingQuantity).toBe('1');
+  });
+
   it('sin entrada nunca: la venta queda pendiente, sin tramos', async () => {
     const v = await sellable();
     const saleId = await sell(v.id, '2');
@@ -408,6 +435,10 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
       ['3.000', '12.0000', '36.00', 'adjustment_in'],
     ]);
     expect(await balance(v.id)).toEqual(['7.000', '12.0000']);
+    expect(await saleLine(a)).toMatchObject({
+      unitCost: null,
+      costStatus: 'cancelled',
+    });
   });
 
   it('F: venta 3 → entrada 10 a 12 → cancelar: la cancelación entra a 12.0000; saldo 10 a 12.0000', async () => {
@@ -420,6 +451,11 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
     });
     expect(cancellation.unitCost?.toFixed(4)).toBe('12.0000');
     expect(await balance(v.id)).toEqual(['10.000', '12.0000']);
+    // Como el kardex: la venta cancelada ya no está pendiente ni resuelta.
+    expect(await saleLine(saleId)).toMatchObject({
+      unitCost: null,
+      costStatus: 'cancelled',
+    });
   });
 
   it('la cancelación que entra al costo resuelto costea otra venta pendiente, no la propia', async () => {
@@ -454,6 +490,10 @@ describe('Inventario: resolución del costo de lo vendido sin existencia (e2e)',
     });
     expect(cancellation.unitCost).toBeNull();
     expect(await balance(v.id)).toEqual(['0.000', null]);
+    expect(await saleLine(saleId)).toMatchObject({
+      unitCost: null,
+      costStatus: 'cancelled',
+    });
   });
 
   it('concurrencia: venta en negativo y entrada con costo a la vez, sin duplicar la resolución (20 veces)', async () => {
