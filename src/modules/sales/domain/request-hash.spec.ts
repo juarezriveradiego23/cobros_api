@@ -5,6 +5,8 @@ import {
   cashSessionOpenPayload,
   commerceHash,
   paymentDecisionPayload,
+  refundCompletePayload,
+  refundRejectPayload,
   saleCancelPayload,
   saleConfirmPayload,
   type SaleConfirmCommand,
@@ -171,5 +173,47 @@ describe('commerceHash (design §7.3)', () => {
     expect(
       saleCancelPayload({ actorId: ACTOR, saleId: OTHER, reason: ' Error ' }),
     ).toEqual({ actorId: ACTOR, saleId: OTHER, reason: 'Error' });
+  });
+
+  it('reembolsos: estables, con trim, y distintos por forma, referencia y notas', () => {
+    const base = {
+      actorId: ACTOR.toUpperCase(),
+      refundId: OTHER.toUpperCase(),
+      method: 'transfer' as const,
+      reference: ' SPEI 0042 ',
+    };
+    expect(refundCompletePayload(base)).toEqual({
+      actorId: ACTOR,
+      refundId: OTHER,
+      method: 'transfer',
+      reference: 'SPEI 0042',
+      notes: null,
+    });
+    const hash = (payload: object) => commerceHash('refund_complete', payload);
+    const first = hash(refundCompletePayload(base));
+    expect(
+      hash(refundCompletePayload({ ...base, reference: 'SPEI 0042' })),
+    ).toBe(first);
+    for (const changed of [
+      { ...base, method: 'cash' as const },
+      { ...base, reference: 'SPEI 0043' },
+      { ...base, notes: 'Devuelto a otra cuenta' },
+    ]) {
+      expect(hash(refundCompletePayload(changed))).not.toBe(first);
+    }
+    expect(
+      refundRejectPayload({ actorId: ACTOR, refundId: OTHER, reason: ' No ' }),
+    ).toEqual({ actorId: ACTOR, refundId: OTHER, reason: 'No' });
+    expect(
+      commerceHash(
+        'refund_reject',
+        refundRejectPayload({ actorId: ACTOR, refundId: OTHER, reason: 'No' }),
+      ),
+    ).not.toBe(
+      commerceHash(
+        'refund_complete',
+        refundRejectPayload({ actorId: ACTOR, refundId: OTHER, reason: 'No' }),
+      ),
+    );
   });
 });

@@ -65,6 +65,7 @@ describe('canManage', () => {
       'sales.cancel': [true, true, false, false],
       'sales.authorize_discount': [true, true, false, false],
       'payments.verify': [true, true, false, false],
+      'payments.refund': [true, true, false, false],
       'cash.open': [true, true, true, false],
       'cash.close': [true, true, true, false],
       'cash.movements': [true, true, true, false],

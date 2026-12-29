@@ -12,7 +12,9 @@ export type CommerceOperationKind =
   | 'cash_session_close'
   | 'cash_movement'
   | 'payment_verify'
-  | 'payment_reject';
+  | 'payment_reject'
+  | 'refund_complete'
+  | 'refund_reject';
 
 /**
  * Hash de un comando comercial idempotente (design §7.3): SHA-256 hex de
@@ -145,5 +147,35 @@ export function paymentDecisionPayload(command: {
     actorId: id(command.actorId),
     paymentId: id(command.paymentId),
     reason: text(command.reason),
+  };
+}
+
+/** `refund_complete`: forma, referencia y notas de la devolución. */
+export function refundCompletePayload(command: {
+  actorId: string;
+  refundId: string;
+  method: 'transfer' | 'cash';
+  reference?: string | null;
+  notes?: string | null;
+}) {
+  return {
+    actorId: id(command.actorId),
+    refundId: id(command.refundId),
+    method: command.method,
+    reference: text(command.reference),
+    notes: text(command.notes),
+  };
+}
+
+/** `refund_reject`: motivo. */
+export function refundRejectPayload(command: {
+  actorId: string;
+  refundId: string;
+  reason: string;
+}) {
+  return {
+    actorId: id(command.actorId),
+    refundId: id(command.refundId),
+    reason: command.reason.trim(),
   };
 }

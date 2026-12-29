@@ -87,6 +87,8 @@ const COST_KEYS = [
   'appliedUnitCost',
   'averageCostAfter',
   'averageCost',
+  'costResolution',
+  'resolves',
 ];
 const noCostKeys = (value: object) =>
   expect(Object.keys(value).filter((k) => COST_KEYS.includes(k))).toEqual([]);
@@ -422,6 +424,7 @@ describe('inventory-mappers', () => {
           inventoryId: 'inv1',
           warehouse,
           variant: variant(0),
+          costPendingQuantity: d('0'),
         },
         false,
       );
@@ -430,7 +433,16 @@ describe('inventory-mappers', () => {
         minimum: '1.5',
         onHand: '24',
         unit: { symbol: 'pza', precision: 0 },
+        costPendingQuantity: '0',
       });
+    });
+    it('costPendingQuantity con la precisión de la unidad, sin †; solo si se pasa', () => {
+      expect(
+        toStockEntry(warehouse, balance, 3, false, d('1.5')),
+      ).toMatchObject({ costPendingQuantity: '1.500' });
+      expect(
+        Object.keys(toStockEntry(warehouse, balance, 3, true)),
+      ).not.toContain('costPendingQuantity');
     });
 
     it('kardex: dirección por el signo, documento y costos ocultos', () => {
@@ -479,6 +491,149 @@ describe('inventory-mappers', () => {
         document: { type: 'sale', id: 's1', folio: 'MATRIZ-000001' },
         unitCost: null,
         averageCostAfter: null,
+        costPendingQuantity: '2',
+        costResolution: {
+          status: 'pending',
+          resolvedQuantity: '0',
+          pendingQuantity: '2',
+          unitCost: null,
+          sources: [],
+        },
+      });
+    });
+
+    describe('costo de lo vendido sin existencia', () => {
+      const costlessSale = (status = 'completed') => ({
+        ...movement({
+          id: 'out',
+          sequence: 1,
+          quantity: d('-5'),
+          onHandAfter: d('-5'),
+        }),
+        type: 'sale' as const,
+        unitCost: null,
+        averageCostAfter: null,
+        createdAt: NOW,
+        adjustment: null,
+        transfer: null,
+        sale: { id: 's1', folio: 'MATRIZ-000002', status },
+        createdBy: null,
+      });
+      const slice = (
+        id: string,
+        sequence: number,
+        quantity: string,
+        cost: string,
+        amount: string,
+      ) => ({
+        quantity: d(quantity),
+        unitCost: d(cost),
+        amount: d(amount),
+        other: {
+          id,
+          sequence,
+          type: 'adjustment_in' as const,
+          adjustment: { id: `a-${id}`, folio: `AJ-00000${sequence}` },
+          transfer: null,
+          sale: null,
+        },
+      });
+
+      it('B: resuelta por dos entradas → resolved a 11.2000, fuentes por sequence', () => {
+        const entry = toKardexEntry(costlessSale(), 0, true, [
+          slice('in2', 3, '3', '12.0000', '36.00'),
+          slice('in1', 2, '2', '10.0000', '20.00'),
+        ]);
+        expect(entry.costPendingQuantity).toBe('0');
+        expect(entry.costResolution).toEqual({
+          status: 'resolved',
+          resolvedQuantity: '5',
+          pendingQuantity: '0',
+          unitCost: '11.2000',
+          sources: [
+            {
+              movementId: 'in1',
+              sequence: 2,
+              type: 'adjustment_in',
+              document: { type: 'adjustment', id: 'a-in1', folio: 'AJ-000002' },
+              quantity: '2',
+              unitCost: '10.0000',
+              amount: '20.00',
+            },
+            expect.objectContaining({ movementId: 'in2', quantity: '3' }),
+          ],
+        });
+        expect(Object.keys(entry)).not.toContain('resolves');
+      });
+
+      it('C: parcial → unitCost null y pendiente 3', () => {
+        const entry = toKardexEntry(costlessSale(), 0, true, [
+          slice('in1', 2, '2', '10.0000', '20.00'),
+        ]);
+        expect(entry.costPendingQuantity).toBe('3');
+        expect(entry.costResolution).toMatchObject({
+          status: 'partial',
+          resolvedQuantity: '2',
+          pendingQuantity: '3',
+          unitCost: null,
+        });
+      });
+
+      it('venta cancelada: status cancelled y pendiente 0', () => {
+        const entry = toKardexEntry(costlessSale('cancelled'), 0, true, [
+          slice('in1', 2, '2', '10.0000', '20.00'),
+        ]);
+        expect(entry.costPendingQuantity).toBe('0');
+        expect(entry.costResolution).toMatchObject({
+          status: 'cancelled',
+          pendingQuantity: '0',
+          unitCost: null,
+        });
+      });
+
+      it('sin inventory.read_costs: solo costPendingQuantity', () => {
+        const entry = toKardexEntry(costlessSale(), 0, false, [
+          slice('in1', 2, '2', '10.0000', '20.00'),
+        ]);
+        expect(entry.costPendingQuantity).toBe('3');
+        noCostKeys(entry);
+      });
+
+      it('la entrada lista lo que costeó en resolves; sin tramos, vacío', () => {
+        const inbound = {
+          ...movement({ id: 'in1', sequence: 2 }),
+          createdAt: NOW,
+          adjustment: { id: 'a1', folio: 'AJ-000002' },
+          transfer: null,
+          sale: null,
+          createdBy: null,
+        };
+        const sale = {
+          ...slice('out', 1, '2', '92.0000', '184.00'),
+          other: {
+            id: 'out',
+            sequence: 1,
+            type: 'sale' as const,
+            adjustment: null,
+            transfer: null,
+            sale: { id: 's1', folio: 'MATRIZ-000002' },
+          },
+        };
+        const entry = toKardexEntry(inbound, 0, true, [sale]);
+        expect(entry.costPendingQuantity).toBeNull();
+        expect(entry.costResolution).toBeNull();
+        expect(entry.resolves).toEqual([
+          {
+            movementId: 'out',
+            sequence: 1,
+            type: 'sale',
+            document: { type: 'sale', id: 's1', folio: 'MATRIZ-000002' },
+            quantity: '2',
+            unitCost: '92.0000',
+            amount: '184.00',
+          },
+        ]);
+        expect(toKardexEntry(inbound, 0, true).resolves).toEqual([]);
       });
     });
   });

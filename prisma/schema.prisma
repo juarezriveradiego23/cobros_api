@@ -198,6 +198,7 @@ model User {
   createdPaymentTransactions PaymentTransaction[] @relation("PaymentTransactionCreatedBy")
   createdRefunds             Refund[]             @relation("RefundCreatedBy")
   completedRefunds           Refund[]             @relation("RefundCompletedBy")
+  rejectedRefunds            Refund[]             @relation("RefundRejectedBy")
   createdCommerceOperations  CommerceOperation[]  @relation("CommerceOperationCreatedBy")
 
   @@unique([organizationId, id])
@@ -721,14 +722,51 @@ model InventoryMovement {
   sale       Sale?            @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict, map: "inventory_movements_org_sale_fkey")
   createdBy  User?            @relation("InventoryMovementCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
 
+  /// Como salida sin costo: las entradas que la costearon.
+  costSources     InventoryCostResolution[] @relation("CostResolutionOutbound")
+  /// Como entrada con costo: las salidas que costeó.
+  costResolutions InventoryCostResolution[] @relation("CostResolutionInbound")
+
   @@unique([organizationId, id])
   @@unique([organizationId, variantId, warehouseId, sequence], map: "inventory_movements_kardex_key")
+  // Destino de las FK de inventory_cost_resolutions (misma variante y almacén).
+  @@unique([organizationId, variantId, warehouseId, id], map: "inventory_movements_stock_ref_key")
   @@unique([adjustmentId, variantId], map: "inventory_movements_adjustment_variant_key")
   @@unique([transferId, variantId, type], map: "inventory_movements_transfer_variant_type_key")
   @@unique([saleId, variantId, type], map: "inventory_movements_sale_variant_type_key")
   @@index([organizationId, createdAt])
   @@index([organizationId, saleId])
+  // Salidas de venta sin costo (pendientes o resueltas por una entrada posterior).
+  @@index([organizationId, variantId, warehouseId, sequence], where: raw("type = 'sale' AND unit_cost IS NULL"), map: "inventory_movements_cost_pending_idx")
   @@map("inventory_movements")
+}
+
+/// Costo resuelto de una salida de venta sin costo (N1): la entrada con costo
+/// que cubrió el negativo, la cantidad cubierta y el costo asignado (FIFO por
+/// `sequence`). Solo inserción (trigger inventory_cost_resolutions_immutable);
+/// el libro de movimientos no cambia.
+model InventoryCostResolution {
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  variantId          String   @map("variant_id") @db.Uuid
+  warehouseId        String   @map("warehouse_id") @db.Uuid
+  outboundMovementId String   @map("outbound_movement_id") @db.Uuid
+  inboundMovementId  String   @map("inbound_movement_id") @db.Uuid
+  quantity           Decimal  @db.Decimal(13, 3)
+  /// = unit_cost de la entrada.
+  unitCost           Decimal  @map("unit_cost") @db.Decimal(14, 4)
+  /// round(quantity × unit_cost, 2).
+  amount             Decimal  @db.Decimal(14, 2)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  outbound InventoryMovement @relation("CostResolutionOutbound", fields: [organizationId, variantId, warehouseId, outboundMovementId], references: [organizationId, variantId, warehouseId, id], onDelete: Restrict, map: "inventory_cost_resolutions_outbound_fkey")
+  inbound  InventoryMovement @relation("CostResolutionInbound", fields: [organizationId, variantId, warehouseId, inboundMovementId], references: [organizationId, variantId, warehouseId, id], onDelete: Restrict, map: "inventory_cost_resolutions_inbound_fkey")
+
+  @@unique([organizationId, id])
+  @@unique([outboundMovementId, inboundMovementId], map: "inventory_cost_resolutions_pair_key")
+  @@index([organizationId, outboundMovementId])
+  @@index([organizationId, inboundMovementId])
+  @@map("inventory_cost_resolutions")
 }
 
 model StockAdjustment {
@@ -963,6 +1001,7 @@ enum PaymentStatus {
   cancelled
   refunded
   refund_pending
+  refund_rejected
 
   @@map("payment_status")
 }
@@ -975,6 +1014,7 @@ enum PaymentTransactionType {
   cancelled
   refunded
   refund_requested
+  refund_rejected
 
   @@map("payment_transaction_type")
 }
@@ -982,8 +1022,17 @@ enum PaymentTransactionType {
 enum RefundStatus {
   pending
   completed
+  rejected
 
   @@map("refund_status")
+}
+
+/// Cómo se devolvió un reembolso al completarlo.
+enum RefundMethod {
+  transfer
+  cash
+
+  @@map("refund_method")
 }
 
 enum CommerceOperationKind {
@@ -994,6 +1043,8 @@ enum CommerceOperationKind {
   cash_movement
   payment_verify
   payment_reject
+  refund_complete
+  refund_reject
 
   @@map("commerce_operation_kind")
 }
@@ -1309,25 +1360,36 @@ model PaymentTransaction {
   @@map("payment_transactions")
 }
 
-/// Reembolsos. En esta fase solo la cancelación escribe aquí.
+/// Reembolsos. La cancelación los crea (efectivo ya `completed`, transferencia
+/// verificada `pending`); RefundsService completa o rechaza los pendientes.
 model Refund {
-  id             String            @id @default(uuid(7)) @db.Uuid
-  organizationId String            @map("organization_id") @db.Uuid
-  saleId         String            @map("sale_id") @db.Uuid
-  paymentId      String            @map("payment_id") @db.Uuid
-  methodCode     PaymentMethodCode @map("method_code")
-  amount         Decimal           @db.Decimal(14, 2)
-  status         RefundStatus
-  reason         String
-  createdById    String            @map("created_by") @db.Uuid
-  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  completedAt    DateTime?         @map("completed_at") @db.Timestamptz(3)
-  completedById  String?           @map("completed_by") @db.Uuid
-  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                  String            @id @default(uuid(7)) @db.Uuid
+  organizationId      String            @map("organization_id") @db.Uuid
+  saleId              String            @map("sale_id") @db.Uuid
+  paymentId           String            @map("payment_id") @db.Uuid
+  methodCode          PaymentMethodCode @map("method_code")
+  amount              Decimal           @db.Decimal(14, 2)
+  status              RefundStatus
+  reason              String
+  createdById         String            @map("created_by") @db.Uuid
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt         DateTime?         @map("completed_at") @db.Timestamptz(3)
+  completedById       String?           @map("completed_by") @db.Uuid
+  /// Forma de la devolución al completar (NULL en el efectivo de la cancelación).
+  completionMethod    RefundMethod?     @map("completion_method")
+  /// Clave de rastreo o folio de la devolución (obligatoria con transferencia).
+  completionReference String?           @map("completion_reference")
+  completionNotes     String?           @map("completion_notes")
+  rejectedAt          DateTime?         @map("rejected_at") @db.Timestamptz(3)
+  rejectedById        String?           @map("rejected_by") @db.Uuid
+  rejectionReason     String?           @map("rejection_reason")
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  payment     Payment @relation(fields: [organizationId, paymentId, saleId], references: [organizationId, id, saleId], onDelete: Restrict, map: "refunds_payment_sale_fkey")
-  createdBy   User    @relation("RefundCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
-  completedBy User?   @relation("RefundCompletedBy", fields: [organizationId, completedById], references: [organizationId, id], onDelete: Restrict)
+  payment     Payment             @relation(fields: [organizationId, paymentId, saleId], references: [organizationId, id, saleId], onDelete: Restrict, map: "refunds_payment_sale_fkey")
+  createdBy   User                @relation("RefundCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  completedBy User?               @relation("RefundCompletedBy", fields: [organizationId, completedById], references: [organizationId, id], onDelete: Restrict)
+  rejectedBy  User?               @relation("RefundRejectedBy", fields: [organizationId, rejectedById], references: [organizationId, id], onDelete: Restrict)
+  operations  CommerceOperation[]
 
   @@unique([organizationId, id])
   @@index([organizationId, status, createdAt(sort: Desc)])
@@ -1344,6 +1406,7 @@ model CommerceOperation {
   cashSessionId  String?               @map("cash_session_id") @db.Uuid
   cashMovementId String?               @map("cash_movement_id") @db.Uuid
   paymentId      String?               @map("payment_id") @db.Uuid
+  refundId       String?               @map("refund_id") @db.Uuid
   /// SHA-256 (hex) del payload canónico.
   requestHash    String                @map("request_hash")
   createdById    String                @map("created_by") @db.Uuid
@@ -1354,6 +1417,7 @@ model CommerceOperation {
   cashSession  CashSession?  @relation(fields: [organizationId, cashSessionId], references: [organizationId, id], onDelete: Restrict)
   cashMovement CashMovement? @relation(fields: [organizationId, cashMovementId], references: [organizationId, id], onDelete: Restrict)
   payment      Payment?      @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict)
+  refund       Refund?       @relation(fields: [organizationId, refundId], references: [organizationId, id], onDelete: Restrict)
   createdBy    User          @relation("CommerceOperationCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
 
   @@id([organizationId, operationId], map: "commerce_operations_pkey")
@@ -1361,5 +1425,6 @@ model CommerceOperation {
   @@unique([cashSessionId, kind], map: "commerce_operations_session_kind_key")
   @@unique([cashMovementId], map: "commerce_operations_cash_movement_key")
   @@unique([paymentId], map: "commerce_operations_payment_key")
+  @@unique([refundId], map: "commerce_operations_refund_key")
   @@map("commerce_operations")
 }

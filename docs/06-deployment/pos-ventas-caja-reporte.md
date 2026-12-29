@@ -148,9 +148,9 @@ Lo mismo aplica al corte de caja (Compartir y Descargar PDF tras cerrar). En Chr
 
 ## 7. Hallazgos no bloqueantes de la revisión de código
 
-1. **Motivo editable al reintentar una cancelación** (`lib/features/sales/presentation/cancel_sale_dialog.dart`). Tras un error reintentable el motivo sigue editable y la clave se conserva. Si el primer envío sí se aplicó y el usuario cambia el motivo, el reintento recibe 409 `idempotency_key_reused` en lugar de la repetición. No se pierde ni duplica nada; el detalle se refresca y ya aparece cancelada. Corrección propuesta: deshabilitar el motivo durante el reintento, como `ConfirmOperationDialog`.
-2. **El aviso "Caja abierta" tapa "Cobrar (F9)" unos segundos** en la vista ancha del POS (`lib/features/cash/presentation/open_session_form.dart`). Corrección propuesta: acortar la duración o usar `SnackBarBehavior.floating` con margen. No se cambió porque altera lo que ve el usuario; la integración espera a que se oculte (`8be6468`).
-3. **Aviso de tap no fatal en `integration_test/pos_test.dart`** sobre la opción `open-register-caja-1` del menú desplegable. El tap funciona. Corrección propuesta: `ensureVisible` antes del tap.
+1. **Motivo editable al reintentar una cancelación** (`lib/features/sales/presentation/cancel_sale_dialog.dart`). Tras un error reintentable el motivo sigue editable y la clave se conserva. Si el primer envío sí se aplicó y el usuario cambia el motivo, el reintento recibe 409 `idempotency_key_reused` en lugar de la repetición. No se pierde ni duplica nada; el detalle se refresca y ya aparece cancelada. Corrección propuesta: deshabilitar el motivo durante el reintento, como `ConfirmOperationDialog`. **Resuelto** (sección 10).
+2. **El aviso "Caja abierta" tapa "Cobrar (F9)" unos segundos** en la vista ancha del POS (`lib/features/cash/presentation/open_session_form.dart`). Corrección propuesta: acortar la duración o usar `SnackBarBehavior.floating` con margen. No se cambió porque altera lo que ve el usuario; la integración espera a que se oculte (`8be6468`). **Resuelto** (sección 10).
+3. **Aviso de tap no fatal en `integration_test/pos_test.dart`** sobre la opción `open-register-caja-1` del menú desplegable. El tap funciona. Corrección propuesta: `ensureVisible` antes del tap. **Resuelto** (sección 10).
 
 ## 8. Los 6 NIT de la aprobación del diseño
 
@@ -174,7 +174,7 @@ Riesgos y pendientes conocidos del diseño (§20):
 - **`maxDiscountPercent` puede pasar el límite por un centavo** sin autorización (casos I y J).
 - **Con descuentos en monto el límite exacto es un centavo más estricto que RF-24** (caso L, sección 3).
 - **`commerce_operations` e `inventory_operations` crecen sin límite**: las claves no caducan.
-- **Reembolsos pendientes** (`refunds` en `pending`, de transferencias verificadas que se cancelan) no tienen ruta para completarse en esta fase.
+- **Reembolsos pendientes** (`refunds` en `pending`, de transferencias verificadas que se cancelan) no tienen ruta para completarse en esta fase. **Resuelto** (sección 10).
 - **Prefijo del folio** con el código de sucursal vigente al vender; si se edita el código, los folios anteriores conservan el anterior.
 - **Una misma clave en inventario y en comercio** no se detecta como reutilizada.
 - **Android y Windows** sin compilación aquí: sección 6.
@@ -182,5 +182,73 @@ Riesgos y pendientes conocidos del diseño (§20):
 
 Además:
 
-- Los 3 NIT de la sección 7.
+- Los 3 NIT de la sección 7 (resueltos, sección 10).
 - Fase offline: el diseño deja preparados `deviceId`, `clientCreatedAt` y el PDF en la app, sin implementar la sincronización.
+
+## 10. Pendientes resueltos
+
+Rama `feature/pendientes-pos` en los dos repos (desde `develop`: API `9a61ca1`, front `ecdbdb8`), aprobada en revisión. Detalle completo de las decisiones en `docs/04-business-rules/inventario.md`, `docs/04-business-rules/ventas.md`, `docs/03-api/ventas-y-caja.md` y `docs/02-architecture/inventario.md`.
+
+### 1. Motivo editable al reintentar una cancelación (front)
+
+- Al reintentar, el motivo queda deshabilitado con el texto "Para cambiar el motivo, cierra y vuelve a empezar". Los datos del supervisor también, salvo que el reintento responda `invalid_supervisor_credentials` (el PIN se limpia y se puede corregir; el supervisor no entra al hash de la clave).
+- Con 409 `idempotency_key_reused` la app consulta la venta: si ya está cancelada, cierra el diálogo como éxito ("Venta … cancelada"); si no, o si la consulta falla, muestra el error de siempre.
+
+### 2. El aviso "Caja abierta" tapaba "Cobrar (F9)" (front)
+
+- El aviso pasa a `SnackBarBehavior.floating` con margen inferior `posActionBarClearance = 96` px, arriba de la barra del POS en la vista ancha y en la angosta. Texto y duración sin cambio.
+- La integración `pos_test.dart` ya no espera a que se oculte el aviso. El aviso "would not hit test" venía del punto de toque sobre el `DropdownMenuItem` (el `ensureVisible` ya existía); ahora se toca el `Text` del renglón, sin `warnIfMissed: false`.
+
+### 3. Costo de lo vendido sin existencia (API y front)
+
+- Tabla nueva `inventory_cost_resolutions` (solo inserción) que liga cada venta que salió sin costo con la entrada que la costeó. El libro de inventario, sus saldos y su conciliación no cambian; la conciliación agrega el tipo `cost_resolution`.
+- Solo resuelven las entradas con costo del documento (existencia inicial, ajuste o conteo con costo capturado, recepción de transferencia, cancelación con costo). Las entradas al promedio vigente no resuelven. Cobertura `min(cantidad, negativo previo, pendiente)`, repartida FIFO por secuencia.
+- La cancelación de una venta resuelta regresa al costo resuelto. Las ventas canceladas dejan de contar como pendientes y su partida sin costo se muestra como "Sin costo (venta cancelada)" (`costStatus: cancelled`).
+- Las ventas en negativo con promedio (N2) conservan su costo provisional y no se recalculan. La combinación de entradas sin costo con ventas N2 intercaladas es una aproximación documentada en `inventario.md`.
+- La API expone `costPendingQuantity` y el filtro `costPending` en existencias, `costResolution`/`resolves` en el kardex (con `inventory.read_costs`) y `unitCost` efectivo con `costStatus` en el detalle de venta. La app muestra el filtro "Costo pendiente", el estado en el kardex y el costo por partida.
+- Las dos ventas sin costo que ya existían en `cobros` (`demo-b`, `DEMOB-MAN-01`) se resolvieron solas con la siguiente entrada con costo; no hubo script retroactivo.
+
+### 4. Reembolsos pendientes sin ruta para completarse (API y front)
+
+- Permiso nuevo `payments.refund` (Administrador y Gerente), separado de `payments.verify`.
+- `GET /refunds`, `POST /refunds/:id/complete` (`transfer` con referencia obligatoria o `cash`, que no mueve ninguna caja) y `POST /refunds/:id/reject` (motivo obligatorio, en la app "No procede"), con `Idempotency-Key` y el mismo orden de bloqueos que la verificación de pagos.
+- La transferencia pasa de `refund_pending` a `refunded` o `refund_rejected`. Decidir un reembolso no cambia el corte de caja de la sesión ya cerrada (`voided.transfers`).
+- La app agrega la pantalla "Reembolsos", la sección de reembolsos en el detalle de venta, la bandera de reembolso pendiente en el listado y el renglón del reembolso en el ticket de la venta cancelada.
+
+### Verificación
+
+API: `npm run lint && npm run build && npm test && npm run test:e2e` en verde (695 unitarias, 444 e2e); migración `20261229183317_pendientes_pos` sin drift; seeds idempotentes; conciliación con 0 diferencias en `cobros` y `cobros_test`; prueba en vivo en el 3100 con `demo-b`. Front: `flutter analyze` sin problemas, `flutter test` 411 pruebas, builds web y Linux, y las 4 integraciones en Linux contra el 3100. `admin@demo` sin cambios respecto a la línea base.
+
+### Commits
+
+`cobros_api` (`git log --oneline develop..feature/pendientes-pos`, más este reporte):
+
+| Commit | Mensaje |
+| --- | --- |
+| `1cdacf6` | feat: esquema de resolución de costos y reembolsos |
+| `fd71a59` | feat: regla de resolución del costo de lo vendido sin existencia |
+| `067a7f7` | feat: las entradas con costo resuelven las ventas sin costo (FIFO) |
+| `39692e4` | feat: costo pendiente en existencias, kardex y detalle de venta |
+| `7ced3cd` | feat: permiso payments.refund |
+| `c788198` | feat: completar y rechazar reembolsos pendientes |
+| `0a02a35` | docs: costo de lo vendido sin existencia y reembolsos |
+| `d63576f` | fix: decidir un reembolso no cambia el corte de caja (voided.transfers) |
+| `4a98b3d` | fix: costStatus cancelled en las partidas sin costo de una venta cancelada |
+| `f9365d7` | docs: costo de venta cancelada y aproximación FIFO con entradas sin costo |
+
+`cobros_front`:
+
+| Commit | Mensaje |
+| --- | --- |
+| `44f2010` | fix: motivo bloqueado al reintentar la cancelación y repetición tras idempotency_key_reused |
+| `d3fe1eb` | fix: el aviso de caja abierta ya no tapa Cobrar (F9) |
+| `bc23901` | test: integración del POS sin esperar el aviso y sin aviso de tap |
+| `000c75c` | feat: costo pendiente en existencias, kardex y venta |
+| `10bd1b3` | feat: reembolsos pendientes en la app |
+| `7df03aa` | fix: la partida sin costo de una venta cancelada ya no dice Costo pendiente |
+
+### Queda pendiente
+
+- La pantalla "Reembolsos" no muestra la referencia del pago original; para verla hay que abrir la venta (requiere `sales.read`).
+- La nota de reportes de `inventario.md` no aclara que las ventas canceladas no cuentan como costo de ventas aunque tengan tramos de resolución.
+- Reembolsos de tarjeta (`card_reversal`): no aplican hoy porque la tarjeta se anula al cancelar.

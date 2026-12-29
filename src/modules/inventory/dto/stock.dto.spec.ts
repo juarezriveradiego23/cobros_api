@@ -78,6 +78,16 @@ describe('stock.dto', () => {
       expect(query.nonZero).toBe(true);
       expect(errorsOf(StockQuery, { nonZero: '1' })).toHaveLength(1);
     });
+
+    it('costPending: "true" filtra, "false" no, otro valor da error', () => {
+      const query = plainToInstance(StockQuery, { costPending: 'true' });
+      expect(validateSync(query)).toHaveLength(0);
+      expect(query.costPending).toBe(true);
+      expect(
+        plainToInstance(StockQuery, { costPending: 'false' }).costPending,
+      ).toBe(false);
+      expect(errorsOf(StockQuery, { costPending: 'si' })).toHaveLength(1);
+    });
   });
 
   describe('MinimumDto', () => {

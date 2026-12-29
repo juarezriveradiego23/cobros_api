@@ -58,6 +58,11 @@ export interface StockEntry {
   averageCost?: Cost | null; // †
   /** † `"0.00"` sin promedio. */
   stockValue?: Amount;
+  /**
+   * Cantidad vendida sin costo que ninguna entrada ha costeado (`"0"` si no
+   * hay). Solo en el listado de existencias y en el saldo del kardex.
+   */
+  costPendingQuantity?: Quantity;
 }
 export interface StockRow extends StockEntry {
   inventoryId: string;
@@ -119,6 +124,29 @@ export interface DocumentRef {
   id: string;
   folio: string;
 }
+/** Movimiento del otro lado de una resolución de costo. */
+export interface CostLink {
+  movementId: string;
+  sequence: number;
+  type: MovementType;
+  document: DocumentRef | null;
+  quantity: Quantity;
+  unitCost: Cost;
+  amount: Amount;
+}
+
+/** Costo de una salida de venta sin costo (†). */
+export interface CostResolutionView {
+  /** `cancelled`: la venta se canceló; ya no cuenta para el costo de ventas. */
+  status: 'pending' | 'partial' | 'resolved' | 'cancelled';
+  resolvedQuantity: Quantity;
+  pendingQuantity: Quantity;
+  /** Costo unitario resuelto; solo con `status: 'resolved'`. */
+  unitCost: Cost | null;
+  /** Entradas que la costearon, por `sequence`. */
+  sources: CostLink[];
+}
+
 export interface KardexEntry {
   id: string;
   sequence: number;
@@ -132,6 +160,12 @@ export interface KardexEntry {
   actor: ActorRef | null;
   unitCost?: Cost | null; // †
   averageCostAfter?: Cost | null; // †
+  /** Salida de venta sin costo: lo que falta por costear (`"0"` si ya no); `null` en los demás. */
+  costPendingQuantity: Quantity | null;
+  /** † Solo en la salida de venta sin costo; `null` en los demás. */
+  costResolution?: CostResolutionView | null;
+  /** † Solo en las entradas: las salidas que costeó (vacío si ninguna). */
+  resolves?: CostLink[];
 }
 export interface KardexPage {
   variant: VariantRef;

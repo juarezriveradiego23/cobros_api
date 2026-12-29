@@ -127,9 +127,14 @@ restricciones que la API traduce a errores tienen nombre fijo (`map:`), igual qu
 | `stock_transfers` / `stock_transfer_items` | Transferencias (folio `TR-`, origen, destino, estado) y sus partidas (cantidad, costo enviado, recibida, faltante) | `stock_transfers_org_folio_key`; `stock_transfer_items_transfer_variant_key`; FK `stock_transfers_org_source_fkey` / `_destination_fkey` |
 | `stock_lots` | Lotes, sin lógica en esta fase | — |
 | `inventory_operations` | Claves de idempotencia: tipo de operación, documento y hash de la petición | PK `inventory_operations_pkey` = `(organization_id, operation_id)`; una operación por documento y tipo (`inventory_operations_adjustment_kind_key`, `inventory_operations_transfer_kind_key`) |
+| `inventory_cost_resolutions` | Costo resuelto de una salida de venta sin costo: salida, entrada que la cubrió, cantidad, costo e importe (migración `pendientes_pos`); **solo inserción** | `inventory_cost_resolutions_pair_key` = `UNIQUE(outbound_movement_id, inbound_movement_id)`; FK `inventory_cost_resolutions_outbound_fkey` / `_inbound_fkey` por `(organization_id, variant_id, warehouse_id, *_movement_id)` contra `inventory_movements_stock_ref_key`; índices por organización y salida, y por organización y entrada |
 
 Enums: `inventory_movement_type`, `stock_adjustment_reason`, `stock_adjustment_status`, `stock_transfer_status`,
 `stock_direction`, `inventory_operation_kind`.
+
+`inventory_movements` agrega (migración `pendientes_pos`) `inventory_movements_stock_ref_key` = `UNIQUE(organization_id,
+variant_id, warehouse_id, id)` y el índice parcial `inventory_movements_cost_pending_idx` `(organization_id,
+variant_id, warehouse_id, sequence) WHERE type = 'sale' AND unit_cost IS NULL`.
 
 **Libro inmutable.** El trigger `inventory_movements_no_update_delete` (función `inventory_movements_immutable`)
 rechaza todo `UPDATE` y `DELETE` sobre `inventory_movements` con "inventory_movements es de solo inserción". Sin
@@ -162,9 +167,9 @@ tiene ruta de borrado.
 | `sale_discounts` | Descuentos pedidos (de partida o global), tipo, valor y monto | `sale_discounts_one_global_key` |
 | `sale_tax_details` | Desglose de IVA por perfil | `UNIQUE(sale_id, tax_profile)` |
 | `payments` | Pagos: forma, aplicado, entregado, cambio, referencia y estado | `payments_one_cash_key` (un efectivo por venta); FK `payments_org_method_fkey`; `payments_sale_ref_key` |
-| `payment_transactions` | Eventos de cada pago, solo inserción (`captured`, `verified`, `rejected`, `voided`, `cancelled`, `refunded`, `refund_requested`) | índice `(organization_id, payment_id, created_at)` |
-| `refunds` | Reembolsos de una cancelación (efectivo `completed`, transferencia verificada `pending`) | FK `refunds_payment_sale_fkey` |
-| `commerce_operations` | Claves de idempotencia de ventas, caja y pagos: tipo, documento y hash | PK `commerce_operations_pkey` = `(organization_id, operation_id)`; `commerce_operations_sale_kind_key`, `_session_kind_key`, `_cash_movement_key`, `_payment_key` |
+| `payment_transactions` | Eventos de cada pago, solo inserción (`captured`, `verified`, `rejected`, `voided`, `cancelled`, `refunded`, `refund_requested`, `refund_rejected`) | índice `(organization_id, payment_id, created_at)` |
+| `refunds` | Reembolsos de una cancelación (efectivo `completed`, transferencia verificada `pending`) y su resolución: forma (`completion_method`), referencia y notas al completar; fecha, autor y motivo al rechazar | FK `refunds_payment_sale_fkey`, FK de `rejected_by` a `users` |
+| `commerce_operations` | Claves de idempotencia de ventas, caja, pagos y reembolsos: tipo, documento y hash | PK `commerce_operations_pkey` = `(organization_id, operation_id)`; `commerce_operations_sale_kind_key`, `_session_kind_key`, `_cash_movement_key`, `_payment_key`, `_refund_key` |
 
 Columnas nuevas: `organizations.trade_name`, `ticket_footer`, `ticket_updated_at`, `discount_limit_percent` (10.00);
 `branches.address`, `phone`, `ticket_updated_at`; `inventory_movements.sale_id` (FK
@@ -182,7 +187,7 @@ Las restricciones que la API traduce (`CONFLICTS` de `src/common/prisma-errors.t
 | `cash_sessions_one_open_per_register_key` | 409 `cash_register_busy` |
 | `cash_sessions_one_open_per_cashier_key` | 409 `cash_session_already_open` |
 | `commerce_operations_pkey`, `sales_org_operation_key` | 409 `idempotency_key_reused` |
-| `commerce_operations_*_key`, `sales_org_folio_key`, `sales_org_branch_folio_number_key`, `inventory_movements_sale_variant_type_key`, `cash_movements_sale_type_key`, `payments_one_cash_key`, `sale_discounts_one_global_key` | 409 `concurrent_update` (log `error`: faltó un bloqueo) |
+| `commerce_operations_*_key` (incluye `_refund_key`), `inventory_cost_resolutions_pair_key` (409 `concurrent_update` de inventario), `sales_org_folio_key`, `sales_org_branch_folio_number_key`, `inventory_movements_sale_variant_type_key`, `cash_movements_sale_type_key`, `payments_one_cash_key`, `sale_discounts_one_global_key` | 409 `concurrent_update` (log `error`: faltó un bloqueo) |
 | `cash_registers_org_branch_fkey` | 400 `invalid_branch` |
 | `cash_registers_org_branch_warehouse_fkey` | 400 `invalid_warehouse` |
 | `payments_org_method_fkey` | 400 `invalid_payment_method` |
@@ -212,6 +217,23 @@ Las restricciones que la API traduce (`CONFLICTS` de `src/common/prisma-errors.t
   efectivo, `^[A-Za-z0-9-]{1,32}$` en tarjeta y 1–64 en transferencia; estado acorde a la forma.
 - `payment_transactions` y `refunds`: monto > 0 y motivo 1–200; `commerce_operations`: hash de 64 hex y documento
   acorde al tipo.
+
+**Migración `pendientes_pos`.** Enums: `refund_status` agrega `rejected`; `payment_status` y
+`payment_transaction_type` agregan `refund_rejected`; `commerce_operation_kind` agrega `refund_complete` y
+`refund_reject`; nuevo `refund_method` (`transfer`, `cash`). Columnas: `refunds.completion_method`,
+`completion_reference`, `completion_notes`, `rejected_at`, `rejected_by`, `rejection_reason`;
+`commerce_operations.refund_id`. CHECK (los valores de enum nuevos se comparan con `::text`, porque la migración
+corre en una transacción):
+
+- `inventory_cost_resolutions_check`: cantidad 0–9 999 999.999, costo ≥ 0, `amount = round(quantity × unit_cost, 2)`
+  y salida ≠ entrada; trigger `inventory_cost_resolutions_no_update_delete` (función
+  `inventory_cost_resolutions_immutable`, "inventory_cost_resolutions es de solo inserción").
+- `refunds_check` queda en monto > 0 y motivo 1–200; `refunds_state_check`: `pending` sin datos de resolución;
+  `completed` con `completed_at/by`, sin rechazo, con `completion_method` (salvo el efectivo de la cancelación) y con
+  referencia si fue por transferencia; `rejected` con `rejected_at/by` y motivo 1–200, sin datos de completado.
+  `refunds_completion_check`: referencia 1–64 y notas 1–500.
+- `payments_status_check`: la transferencia admite además `refunded` y `refund_rejected`.
+- `commerce_operations_document_check`: `refund_complete` y `refund_reject` llevan solo `refund_id`.
 
 Las sumas que cruzan filas (Σ partidas = total, Σ desglose = total, Σ pagos aplicados = total, esperado = fondo + Σ
 movimientos) las garantiza `SalesService`/`CashSessionsService` en la misma transacción y las prueban las e2e.

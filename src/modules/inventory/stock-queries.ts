@@ -83,11 +83,14 @@ export interface StockFilter {
   belowMinimum?: boolean;
   nonZero?: boolean;
   negative?: boolean;
+  /** Solo saldos con ventas pendientes de costo. */
+  costPending?: boolean;
   page: number;
   pageSize: number;
 }
 
 interface StockSqlRow extends VariantColumns {
+  cost_pending_quantity: Decimal;
   inventory_id: string;
   on_hand: Decimal;
   reserved_quantity: Decimal;
@@ -102,7 +105,8 @@ interface StockSqlRow extends VariantColumns {
 
 /**
  * Existencias (filas de `inventories`) con filtros. `belowMinimum`,
- * `nonZero` y `negative` solo filtran con `true`. Orden `p.name, v.name, w.code, i.id`.
+ * `nonZero`, `negative` y `costPending` solo filtran con `true`. Orden
+ * `p.name, v.name, w.code, i.id`.
  */
 export async function listStock(
   client: QueryClient,
@@ -128,6 +132,9 @@ export async function listStock(
   if (filter.negative === true) {
     conditions.push(Prisma.sql`i.on_hand < 0`);
   }
+  if (filter.costPending === true) {
+    conditions.push(Prisma.sql`${COST_PENDING_QUANTITY_SQL} > 0`);
+  }
   const from = Prisma.sql`
     FROM inventories i
     JOIN warehouses w ON w.organization_id = i.organization_id AND w.id = i.warehouse_id
@@ -138,6 +145,7 @@ export async function listStock(
     client.$queryRaw<StockSqlRow[]>`
       SELECT i.id AS inventory_id, i.on_hand, i.reserved_quantity, i.average_cost,
              i.minimum_quantity, i.updated_at,
+             ${COST_PENDING_QUANTITY_SQL} AS cost_pending_quantity,
              w.id AS w_id, w.code AS w_code, w.name AS w_name, w.is_active AS w_active,
              ${VARIANT_COLUMNS}
       ${from}
@@ -156,6 +164,7 @@ export async function listStock(
       averageCost: decimalOrNull(row.average_cost),
       minimumQuantity: decimalOrNull(row.minimum_quantity),
       updatedAt: row.updated_at,
+      costPendingQuantity: decimal(row.cost_pending_quantity),
       warehouse: {
         id: row.w_id,
         code: row.w_code,
@@ -233,4 +242,111 @@ export async function listVariantOptions(
       averageCost: decimalOrNull(row.average_cost),
     })),
   };
+}
+
+/**
+ * Salidas de venta sin costo de ventas `completed` (alias `m`) con lo vendido
+ * (`sold_quantity`, positivo) y lo ya resuelto (`resolved_quantity`). Lo
+ * pendiente de costo es la diferencia (inventario.md, "Costo de lo vendido
+ * sin existencia"). `where` filtra sobre `m` y puede referirse a la consulta
+ * que lo contiene. Usa `inventory_movements_cost_pending_idx`.
+ */
+export function costPendingOutboundsSql(where: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`
+    SELECT m.id, m.organization_id, m.variant_id, m.warehouse_id, m.sequence, m.sale_id,
+           -m.quantity AS sold_quantity,
+           COALESCE((SELECT SUM(r.quantity) FROM inventory_cost_resolutions r
+                     WHERE r.organization_id = m.organization_id
+                       AND r.outbound_movement_id = m.id), 0) AS resolved_quantity
+    FROM inventory_movements m
+    JOIN sales s ON s.organization_id = m.organization_id AND s.id = m.sale_id
+    WHERE m.type = 'sale' AND m.unit_cost IS NULL AND s.status = 'completed'
+      AND ${where}`;
+}
+
+/**
+ * Cantidad pendiente de costo del saldo `i` (alias de `inventories` en la
+ * consulta que lo contiene), 0 si no hay.
+ */
+export const COST_PENDING_QUANTITY_SQL = Prisma.sql`(
+  SELECT COALESCE(SUM(x.sold_quantity - x.resolved_quantity), 0)
+  FROM (${costPendingOutboundsSql(
+    Prisma.sql`m.organization_id = i.organization_id AND m.variant_id = i.variant_id AND m.warehouse_id = i.warehouse_id`,
+  )}) x)`;
+
+/**
+ * Salidas pendientes de costo de un saldo, en orden de `sequence` (FIFO),
+ * sin las de `excludeSaleId` (la venta que se está cancelando). Se lee con
+ * la fila de `inventories` ya bloqueada.
+ */
+export async function pendingCostOutbounds(
+  client: QueryClient,
+  key: {
+    organizationId: string;
+    variantId: string;
+    warehouseId: string;
+    excludeSaleId?: string;
+  },
+): Promise<
+  { movementId: string; sequence: number; pendingQuantity: Decimal }[]
+> {
+  const exclude = key.excludeSaleId ?? null;
+  const rows = await client.$queryRaw<
+    { id: string; sequence: number; pending: Decimal }[]
+  >`
+    SELECT x.id, x.sequence, x.sold_quantity - x.resolved_quantity AS pending
+    FROM (${costPendingOutboundsSql(Prisma.sql`
+      m.organization_id = ${key.organizationId}::uuid
+      AND m.variant_id = ${key.variantId}::uuid
+      AND m.warehouse_id = ${key.warehouseId}::uuid
+      AND (${exclude}::uuid IS NULL OR m.sale_id <> ${exclude}::uuid)`)}) x
+    WHERE x.sold_quantity - x.resolved_quantity > 0
+    ORDER BY x.sequence`;
+  return rows.map((row) => ({
+    movementId: row.id,
+    sequence: Number(row.sequence),
+    pendingQuantity: decimal(row.pending),
+  }));
+}
+
+/** Tramos que costearon la salida `sale` de una venta (variante y almacén). */
+export async function saleOutboundResolutions(
+  client: QueryClient,
+  key: {
+    organizationId: string;
+    saleId: string;
+    variantId: string;
+    warehouseId: string;
+  },
+): Promise<{ quantity: Decimal; unitCost: Decimal }[]> {
+  const rows = await client.$queryRaw<
+    { quantity: Decimal; unit_cost: Decimal }[]
+  >`
+    SELECT r.quantity, r.unit_cost
+    FROM inventory_movements m
+    JOIN inventory_cost_resolutions r
+      ON r.organization_id = m.organization_id AND r.outbound_movement_id = m.id
+    WHERE m.organization_id = ${key.organizationId}::uuid
+      AND m.sale_id = ${key.saleId}::uuid
+      AND m.variant_id = ${key.variantId}::uuid
+      AND m.warehouse_id = ${key.warehouseId}::uuid
+      AND m.type = 'sale' AND m.unit_cost IS NULL`;
+  return rows.map((row) => ({
+    quantity: decimal(row.quantity),
+    unitCost: decimal(row.unit_cost),
+  }));
+}
+
+/** Cantidad pendiente de costo de un saldo (0 si no hay). */
+export async function costPendingQuantity(
+  client: QueryClient,
+  key: { organizationId: string; variantId: string; warehouseId: string },
+): Promise<Decimal> {
+  const [row] = await client.$queryRaw<{ pending: Decimal }[]>`
+    SELECT COALESCE(SUM(x.sold_quantity - x.resolved_quantity), 0) AS pending
+    FROM (${costPendingOutboundsSql(Prisma.sql`
+      m.organization_id = ${key.organizationId}::uuid
+      AND m.variant_id = ${key.variantId}::uuid
+      AND m.warehouse_id = ${key.warehouseId}::uuid`)}) x`;
+  return decimal(row.pending);
 }

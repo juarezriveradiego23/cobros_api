@@ -8,6 +8,7 @@ import { SupervisorAuthService } from '../auth/supervisor-auth.service.js';
 import { PERMISSIONS } from '../authz/permissions.js';
 import { TAX_PROFILES } from '../catalog/domain/tax.js';
 import { SequencesService } from '../catalog/sequences.service.js';
+import { resolvedUnitCost } from '../inventory/domain/costing.js';
 import { formatQuantity } from '../inventory/domain/quantity.js';
 import { instantRange } from '../inventory/dto/stock.dto.js';
 import {
@@ -59,6 +60,7 @@ import {
   toNamedRef,
   toUserRef,
 } from './sales-mappers.js';
+import { toSaleRefund } from './refunds.service.js';
 import { ticketBlock } from './sales-queries.js';
 import type {
   CommerceOutcome,
@@ -66,6 +68,7 @@ import type {
   Page,
   SaleDetail,
   SaleFlags,
+  SaleLineCostStatus,
   SaleListRow,
   UserRef,
 } from './sales.types.js';
@@ -92,14 +95,21 @@ export const SALE_DETAIL_INCLUDE = {
   taxDetails: true,
   payments: {
     orderBy: { lineNumber: 'asc' },
-    include: { method: { select: { name: true } } },
+    include: {
+      method: { select: { name: true } },
+      refunds: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+    },
   },
   discountAuthorizedBy: USER_REF,
   cancelledBy: USER_REF,
   cancelAuthorizedBy: USER_REF,
   inventoryMovements: {
     where: { type: 'sale' },
-    select: { variantId: true, onHandAfter: true },
+    select: {
+      variantId: true,
+      onHandAfter: true,
+      costSources: { select: { quantity: true, unitCost: true } },
+    },
   },
 } as const satisfies Prisma.SaleInclude;
 
@@ -119,6 +129,7 @@ export function saleFlags(
     hasPendingTransfer: payments.some(
       (p) => p.methodCode === 'transfer' && p.status === 'pending_verification',
     ),
+    hasPendingRefund: payments.some((p) => p.status === 'refund_pending'),
   };
 }
 
@@ -130,6 +141,38 @@ const discountView = (
     ? { type: row.type, value: money(row.value), amount: money(row.amount) }
     : null;
 
+/**
+ * Costo efectivo de una partida (inventario.md, "Costo de lo vendido sin
+ * existencia"): el de la salida; si salió sin costo, el resuelto cuando las
+ * entradas cubrieron toda la cantidad; si no, `null` (nunca 0). Una venta
+ * cancelada que salió sin costo ya no está pendiente: `cancelled` (como en el
+ * kardex).
+ */
+export function lineCost(
+  unitCost: Decimal | null,
+  quantity: Decimal,
+  sources: readonly { quantity: Decimal; unitCost: Decimal }[],
+  saleCancelled = false,
+): { unitCost: Decimal | null; costStatus: SaleLineCostStatus } {
+  if (unitCost !== null) {
+    return { unitCost, costStatus: 'costed' };
+  }
+  if (saleCancelled) {
+    return { unitCost: null, costStatus: 'cancelled' };
+  }
+  const resolved = sources.reduce<Decimal>(
+    (sum, s) => sum.plus(s.quantity),
+    zero(),
+  );
+  if (resolved.isZero()) {
+    return { unitCost: null, costStatus: 'pending' };
+  }
+  if (resolved.lessThan(quantity)) {
+    return { unitCost: null, costStatus: 'partial' };
+  }
+  return { unitCost: resolvedUnitCost(sources), costStatus: 'resolved' };
+}
+
 function toSaleDetail(
   row: SaleDetailRow,
   ticket: SaleDetail['ticket'],
@@ -138,6 +181,9 @@ function toSaleDetail(
   const session = row.cashSession;
   const onHandAfter = new Map(
     row.inventoryMovements.map((m) => [m.variantId, m.onHandAfter]),
+  );
+  const costSources = new Map(
+    row.inventoryMovements.map((m) => [m.variantId, m.costSources]),
   );
   const cashPayment = row.payments.find((p) => p.methodCode === 'cash');
   const balanceDue = row.payments
@@ -161,6 +207,14 @@ function toSaleDetail(
     customer: null,
     lines: row.items.map((item) => {
       const after = onHandAfter.get(item.variantId);
+      const cost = withCosts
+        ? lineCost(
+            item.unitCost,
+            item.quantity,
+            costSources.get(item.variantId) ?? [],
+            row.status === 'cancelled',
+          )
+        : null;
       return {
         line: item.lineNumber,
         variantId: item.variantId,
@@ -183,7 +237,9 @@ function toSaleDetail(
         baseAmount: money(item.baseAmount),
         taxAmount: money(item.taxAmount),
         stockWarning: after !== undefined && after.lessThan(0),
-        ...(withCosts ? { unitCost: formatCost(item.unitCost) } : {}),
+        ...(cost
+          ? { unitCost: formatCost(cost.unitCost), costStatus: cost.costStatus }
+          : {}),
       };
     }),
     globalDiscount: discountView(row.discounts[0]),
@@ -213,6 +269,11 @@ function toSaleDetail(
       status: p.status,
       statusChangedAt: iso(p.statusChangedAt),
     })),
+    refunds: row.payments.flatMap((p) =>
+      p.refunds.map((r) =>
+        toSaleRefund({ ...r, payment: { lineNumber: p.lineNumber } }),
+      ),
+    ),
     balanceDue: money(balanceDue),
     flags: saleFlags(row.payments),
     discountAuthorization: row.discountAuthorizedBy

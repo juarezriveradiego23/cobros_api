@@ -47,15 +47,15 @@ lock(tx, organizationId, keys: StockKey[], { alsoRequireActive? }): Promise<Map<
 record(tx, {
   organizationId, actorId, source: { adjustmentId? | transferId? | saleId? }, lines: LedgerLine[],
   limit?: 'on_hand' | 'available', allowNegative?, alsoRequireActive?,
-}): Promise<{ movements: LedgerMovement[]; balances: LedgerBalance[] }>
+}): Promise<{ movements: LedgerMovement[]; balances: LedgerBalance[]; resolutions: LedgerCostResolution[] }>
 reserve(tx, { organizationId, variantId, warehouseId, quantity }): Promise<LedgerBalance>
 release(tx, { organizationId, variantId, warehouseId, quantity }): Promise<LedgerBalance>
 ```
 
 - `LedgerLine` = `{ direction, type, variantId, warehouseId, quantity (> 0), unitCost?, line? }`. La dirección
-  da el signo; `line` solo sirve para los errores de partida. En una entrada `unitCost` puede ser `null` solo con
-  `sale_cancellation` (cancelación de una salida que no tuvo costo): entra sin costo y no cambia el promedio
-  (`planInboundWithoutCost`); con otro tipo es un bug del llamador (500).
+  da el signo; `line` solo sirve para los errores de partida. En una entrada, `unitCost` ausente toma el promedio
+  vigente; un `Decimal` es el **costo del documento**. `null` solo con `sale_cancellation` (cancelación de una
+  salida que no tuvo costo); con otro tipo es un bug del llamador (500).
 - `source` debe cuadrar con el tipo (`assertSource`): `sale` y `sale_cancellation` exigen `saleId` y nada más.
 - `allowNegative` solo surte efecto con `limit: 'on_hand'` y `organizations.allow_negative_stock` encendido. Solo
   `SalesService.confirm` lo pasa; ajustes, conteos y envíos siguen respondiendo 409 `insufficient_stock`.
@@ -71,18 +71,53 @@ release(tx, { organizationId, variantId, warehouseId, quantity }): Promise<Ledge
 - `lock` se puede llamar antes de `record` con las mismas claves (aplicar un ajuste lo hace para leer la
   existencia del conteo); repetirlo en la misma transacción no espera ni cambia `updated_at`.
 
+### Costo de lo vendido sin existencia
+
+Regla de negocio en [`../04-business-rules/inventario.md`](../04-business-rules/inventario.md) ("Costo de lo vendido
+sin existencia"). En `record`, después de `lock`:
+
+- **Qué entradas resuelven.** Una línea de entrada con costo del documento (`unitCost` `Decimal`) sobre una
+  existencia en memoria negativa. Entran así la existencia inicial y el ajuste o conteo con costo capturado, la
+  recepción de transferencia (`sentUnitCost`), `purchase_receipt` y la cancelación que entra con costo. El ajuste sin
+  costo (al promedio) no resuelve.
+- **Cálculo.** Lee las salidas pendientes de la clave (`pendingCostOutbounds` de `stock-queries.ts`: salidas `sale`
+  sin costo de ventas `completed`, menos lo ya resuelto, por `sequence`; sin la venta que se está cancelando) una vez
+  por clave, con la fila de `inventories` ya bloqueada, y reparte con `allocateCostResolution` (`domain/costing.ts`,
+  pura). Lo asignado se descuenta en memoria si otra línea de la misma llamada toca la clave. El promedio se calcula
+  igual que antes (`planInbound`).
+- **Escritura.** Tras `createManyAndReturn` de los movimientos, inserta los tramos en `inventory_cost_resolutions`
+  con el id de la entrada (orden de `attachLines`) y los devuelve en `resolutions`.
+- **Cancelación.** Con `sale_cancellation` y `unitCost` `null`, busca la salida original de la venta y sus tramos;
+  si hay, entra a `resolvedUnitCost` (`redondear(Σ q·c / Σ q, 4)`); si no, sin costo como antes
+  (`planInboundWithoutCost`). `SaleCancellationService` no cambió: sigue pasando `item.unitCost ?? null`.
+- **Tabla.** `inventory_cost_resolutions` (salida, entrada, cantidad, costo, importe) es de solo inserción (trigger
+  `inventory_cost_resolutions_immutable`); las FK compuestas `(organization_id, variant_id, warehouse_id,
+  *_movement_id)` contra `inventory_movements_stock_ref_key` garantizan que salida y entrada son de la misma
+  organización, variante y almacén. El libro (`inventory_movements`) no se toca.
+- **Concurrencia.** Ventas, ajustes, transferencias y cancelaciones bloquean la misma fila de `inventories` antes de
+  planear, y la lectura de pendientes es una sentencia nueva tras el bloqueo (READ COMMITTED): si la venta llega
+  primero, la entrada la ve y la resuelve; si la entrada llega primero, la venta sale al promedio nuevo. Respaldo:
+  UNIQUE `inventory_cost_resolutions_pair_key` mapeado a 409 `concurrent_update` y la conciliación.
+- **Lecturas.** El listado de existencias y el kardex calculan el pendiente con el mismo fragmento
+  (`costPendingOutboundsSql`) sobre el índice parcial `inventory_movements_cost_pending_idx`; no hay columna
+  materializada que conciliar. El detalle de la venta calcula el costo efectivo de cada partida (`lineCost` de
+  `sales.service.ts`).
+- **Reportes.** El módulo de reportes usará el costo resuelto: `sale_items.unit_cost × cantidad` o, si es `NULL`,
+  `Σ amount` de las resoluciones de su salida, y el resto como pendiente.
+
 ### Quién lo usa
 
 - **Ventas** ([`ventas-y-caja.md`](ventas-y-caja.md)): la confirmación llama `lock` y después `record` con una
   línea `sale` por partida, `source: { saleId }`, `limit: 'on_hand'` y `allowNegative: true`; la cancelación llama
-  `record` con `sale_cancellation` al costo de la salida original (o `null`). El kardex muestra la venta como
+  `record` con `sale_cancellation` al costo de la salida original (o `null`: el ledger usa el costo resuelto si lo
+  hay). El kardex muestra la venta como
   documento (`{ type: 'sale', id, folio }`).
 
 ### Usos futuros
 
 - **Devoluciones**: `sale_return` cuando exista la devolución parcial.
 - **Compras**: la recepción llama `record` con `purchase_receipt` y el costo de la factura (recalcula el
-  promedio). Una orden de compra no toca existencias.
+  promedio y resuelve las ventas pendientes de costo, como cualquier entrada con costo). Una orden de compra no toca existencias.
 - **Sincronización**: `/sync/push` guarda el `operation_id` del dispositivo en `inventory_operations` y llama
   `record` en la misma transacción; los cupos offline usan `reserve`/`release`.
 
@@ -149,7 +184,12 @@ diferencias:
   el máximo de sus movimientos, o cuyo último movimiento no dejó ese `on_hand`;
 - `transfer_item`: una partida recibida con `enviada ≠ recibida + faltante`;
 - `transfer_movements`: una transferencia enviada o recibida cuyos `transfer_out` no suman lo enviado o cuyos
-  `transfer_in` no suman lo recibido.
+  `transfer_in` no suman lo recibido;
+- `cost_resolution` (`problem`): `row`, un tramo cuya salida no es una venta sin costo, cuya entrada no es posterior
+  o no tiene costo, o cuyo costo o importe (`round(cantidad × costo, 2)`) no cuadran; `outbound`, una salida resuelta
+  por más de lo vendido; `inbound`, una entrada que costeó más de `min(cantidad, max(0, −existencia previa))`.
+
+La conciliación de saldos no cambió: la resolución no agrega movimientos.
 
 `npm run inventory:reconcile` (`prisma/reconcile-inventory.ts`) la corre sobre la base de `DATABASE_URL`, imprime
 el número de diferencias y las primeras 20 (solo ids y cantidades) y sale con 0 o 1. Las e2e la llaman en

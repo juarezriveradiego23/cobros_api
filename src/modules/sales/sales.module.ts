@@ -13,6 +13,8 @@ import { PaymentMethodsController, PosController } from './pos.controller.js';
 import { PaymentsController } from './payments.controller.js';
 import { PaymentsService } from './payments.service.js';
 import { PosService } from './pos.service.js';
+import { RefundsController } from './refunds.controller.js';
+import { RefundsService } from './refunds.service.js';
 import { SaleCancellationService } from './sale-cancellation.service.js';
 import { SalesController } from './sales.controller.js';
 import { SalesService } from './sales.service.js';
@@ -35,6 +37,7 @@ import { TicketSettingsService } from './ticket-settings.service.js';
     PaymentMethodsController,
     SalesController,
     PaymentsController,
+    RefundsController,
     TicketSettingsController,
   ],
   providers: [
@@ -47,6 +50,7 @@ import { TicketSettingsService } from './ticket-settings.service.js';
     SalesService,
     SaleCancellationService,
     PaymentsService,
+    RefundsService,
     TicketSettingsService,
   ],
 })

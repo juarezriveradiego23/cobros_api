@@ -211,13 +211,18 @@ export class CashReportService {
                 row.status === 'voided',
             ),
           ),
+          // Todos los estados de una transferencia de venta cancelada: decidir
+          // el reembolso (refunded / refund_rejected) no cambia el corte.
           transfers: amountCount(
             sum(
               paymentRows,
               (row) =>
                 cancelled(row) &&
                 row.method === 'transfer' &&
-                (row.status === 'cancelled' || row.status === 'refund_pending'),
+                (row.status === 'cancelled' ||
+                  row.status === 'refund_pending' ||
+                  row.status === 'refunded' ||
+                  row.status === 'refund_rejected'),
             ),
           ),
         },

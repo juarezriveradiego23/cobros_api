@@ -186,6 +186,7 @@ describe('Pagos: verificar y rechazar transferencias (e2e)', () => {
     expect(detail.body.flags).toEqual({
       hasRejectedPayment: false,
       hasPendingTransfer: false,
+      hasPendingRefund: false,
     });
   });
 

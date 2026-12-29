@@ -515,7 +515,7 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
       expect(await movementCount(variant.id)).toBe(0);
     });
 
-    it('N1 y N10: venta sin promedio deja −2 sin costo; la cancelación sin costo no cambia el promedio', async () => {
+    it('N1 y N10: venta sin promedio deja −2 sin costo; la entrada con costo la resuelve y la cancelación entra al costo resuelto', async () => {
       const variant = await newVariant();
       const saleId = await insertSale();
       await setAllowNegative(true);
@@ -528,17 +528,29 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
         expect(sold.movements[0].unitCost).toBeNull();
         expect(sold.balances[0].onHand.toFixed(3)).toBe('-2.000');
         expect(sold.balances[0].averageCost).toBeNull();
+        expect(sold.resolutions).toEqual([]);
       } finally {
         await setAllowNegative(false);
       }
-      await record([receipt(variant.id, warehouseId, '5', '15.0000')]);
-      const { movements, balances } = await recordSale(saleId, [
+      const received = await record([
+        receipt(variant.id, warehouseId, '5', '15.0000'),
+      ]);
+      expect(
+        received.resolutions.map((r) => [
+          r.quantity.toFixed(3),
+          r.unitCost.toFixed(4),
+          r.amount.toFixed(2),
+          r.inboundMovementId,
+        ]),
+      ).toEqual([['2.000', '15.0000', '30.00', received.movements[0].id]]);
+      const { movements, balances, resolutions } = await recordSale(saleId, [
         cancellation(variant.id, '2', null),
       ]);
       expect(movements[0].type).toBe('sale_cancellation');
-      expect(movements[0].unitCost).toBeNull();
+      expect(movements[0].unitCost?.toFixed(4)).toBe('15.0000');
       expect(movements[0].averageCostAfter?.toFixed(4)).toBe('15.0000');
       expect(balances[0].onHand.toFixed(3)).toBe('5.000');
+      expect(resolutions).toEqual([]);
       const stored = await prisma.inventoryMovement.findMany({
         where: { organizationId: org.id, variantId: variant.id, saleId },
         orderBy: { sequence: 'asc' },
@@ -548,6 +560,24 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
         { type: 'sale', saleId, adjustmentId: null },
         { type: 'sale_cancellation', saleId, adjustmentId: null },
       ]);
+    });
+
+    it('N10 sin entrada previa: la cancelación entra sin costo y el promedio sigue en null', async () => {
+      const variant = await newVariant();
+      const saleId = await insertSale();
+      await setAllowNegative(true);
+      try {
+        await recordSale(saleId, [saleLine(variant.id, '2')], true);
+      } finally {
+        await setAllowNegative(false);
+      }
+      const { movements, balances, resolutions } = await recordSale(saleId, [
+        cancellation(variant.id, '2', null),
+      ]);
+      expect(movements[0].unitCost).toBeNull();
+      expect(balances[0].onHand.toFixed(3)).toBe('0.000');
+      expect(balances[0].averageCost).toBeNull();
+      expect(resolutions).toEqual([]);
     });
 
     it('sin allowNegative (o con el flag apagado) la venta respeta la existencia', async () => {

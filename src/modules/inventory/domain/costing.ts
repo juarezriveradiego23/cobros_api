@@ -166,6 +166,76 @@ export function planRelease(
   };
 }
 
+/** Salida de venta sin costo con la cantidad que aún no cubre ninguna entrada. */
+export interface PendingOutbound {
+  movementId: string;
+  sequence: number;
+  pendingQuantity: Decimal;
+}
+
+/** Tramo de una resolución: cuánto de una salida costeó la entrada. */
+export interface CostAllocation {
+  movementId: string;
+  quantity: Decimal;
+  unitCost: Decimal;
+  /** `redondear(quantity × unitCost, 2)`. */
+  amount: Decimal;
+}
+
+/**
+ * Costo de lo vendido sin existencia (inventario.md, "Costo de lo vendido
+ * sin existencia"): una entrada de `quantity` a `unitCost` sobre una
+ * existencia `onHandBefore` cubre `min(q, max(0, −Q0), Σ pendiente)`
+ * unidades, repartidas FIFO (por `sequence`) entre las salidas pendientes.
+ * Sobre una existencia ≥ 0 no cubre nada.
+ */
+export function allocateCostResolution(input: {
+  onHandBefore: Decimal;
+  quantity: Decimal;
+  unitCost: Decimal;
+  pending: readonly PendingOutbound[];
+}): CostAllocation[] {
+  const negative = input.onHandBefore.negated();
+  let remaining = Prisma.Decimal.min(
+    input.quantity,
+    Prisma.Decimal.max(0, negative),
+  );
+  const allocations: CostAllocation[] = [];
+  const ordered = [...input.pending].sort((a, b) => a.sequence - b.sequence);
+  for (const outbound of ordered) {
+    if (!remaining.greaterThan(0)) break;
+    if (!outbound.pendingQuantity.greaterThan(0)) continue;
+    const quantity = Prisma.Decimal.min(remaining, outbound.pendingQuantity);
+    allocations.push({
+      movementId: outbound.movementId,
+      quantity,
+      unitCost: input.unitCost,
+      amount: round(new Calc(quantity).times(new Calc(input.unitCost)), 2),
+    });
+    remaining = remaining.minus(quantity);
+  }
+  return allocations;
+}
+
+/**
+ * Costo unitario resuelto de una salida: `redondear(Σ q·c / Σ q, 4)`; `null`
+ * sin tramos.
+ */
+export function resolvedUnitCost(
+  allocations: readonly { quantity: Decimal; unitCost: Decimal }[],
+): Decimal | null {
+  let quantity = new Calc(0);
+  let total = new Calc(0);
+  for (const a of allocations) {
+    quantity = quantity.plus(new Calc(a.quantity));
+    total = total.plus(new Calc(a.quantity).times(new Calc(a.unitCost)));
+  }
+  if (quantity.isZero()) {
+    return null;
+  }
+  return round(total.dividedBy(quantity), 4);
+}
+
 /** Valor de existencia: `redondear(existencia × promedio, 2)`; 0 sin promedio. */
 export function stockValue(
   onHand: Decimal,
