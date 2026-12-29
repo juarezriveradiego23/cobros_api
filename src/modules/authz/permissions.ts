@@ -44,6 +44,15 @@ export const PERMISSIONS = {
   CASH_REGISTERS_MANAGE: 'cash_registers.manage',
   // `settings.ticket` no sigue `<dominio>.<acción>`.
   TICKET_SETTINGS_MANAGE: 'ticket_settings.manage',
+  SUPPLIERS_READ: 'suppliers.read',
+  SUPPLIERS_MANAGE: 'suppliers.manage',
+  PURCHASES_READ: 'purchases.read',
+  PURCHASES_CREATE: 'purchases.create',
+  PURCHASES_APPROVE: 'purchases.approve',
+  PURCHASES_RECEIVE: 'purchases.receive',
+  PURCHASES_RECEIVE_DIRECT: 'purchases.receive_direct',
+  // Cancelar y cerrar órdenes (design de compras D3).
+  PURCHASES_CANCEL: 'purchases.cancel',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -76,7 +85,7 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
     'Crear, editar, aplicar y cancelar ajustes; fijar mínimos',
   'inventory.transfer':
     'Crear, editar, enviar, recibir y cancelar transferencias',
-  'inventory.read_costs': 'Ver y capturar costos de inventario',
+  'inventory.read_costs': 'Ver y capturar costos de inventario y de compras',
   'warehouses.manage': 'Dar de alta, editar, desactivar y reactivar almacenes',
   'sales.create': 'Vender en su sesión de caja',
   'sales.read': 'Ver sus ventas y tickets',
@@ -92,6 +101,14 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'reports.cash': 'Ver sesiones y cortes de todas las cajas',
   'cash_registers.manage': 'Administrar cajas',
   'ticket_settings.manage': 'Editar los datos del ticket',
+  'suppliers.read': 'Ver y buscar proveedores y sus contactos',
+  'suppliers.manage': 'Dar de alta, editar, desactivar y reactivar proveedores',
+  'purchases.read': 'Ver órdenes de compra, recepciones e historial',
+  'purchases.create': 'Crear y editar órdenes de compra en borrador',
+  'purchases.approve': 'Autorizar órdenes de compra',
+  'purchases.receive': 'Recibir mercancía de órdenes autorizadas',
+  'purchases.receive_direct': 'Registrar recepciones directas sin orden previa',
+  'purchases.cancel': 'Cancelar y cerrar órdenes de compra',
 };
 
 /** Roles que el seed crea en cada organización (`is_system = true`). */
@@ -127,7 +144,11 @@ export const ADMIN_ROLE_CODE: SystemRoleCode = 'admin';
  * ventas y abre, cierra y mueve efectivo en su caja. El Almacenista además
  * da de alta y edita productos (sin precios, perfil de IVA ni
  * desactivaciones) y opera el inventario (ajustes, transferencias y costos),
- * sin administrar almacenes. Cajero y Almacenista son subconjuntos del
+ * sin administrar almacenes. En compras, el Gerente tiene todo; el
+ * Almacenista ve proveedores, ve, crea y recibe órdenes y registra
+ * recepciones directas, sin autorizar, cancelar ni cerrar, ni administrar
+ * proveedores; el Cajero no tiene compras. Todo rol con un comando de compras
+ * tiene `purchases.read`. Cajero y Almacenista son subconjuntos del
  * Gerente, así que este los puede administrar. Cada módulo nuevo agrega aquí
  * sus permisos y mantiene esa regla.
  */
@@ -166,6 +187,14 @@ export const ROLE_MATRIX: Record<SystemRoleCode, readonly Permission[]> = {
     PERMISSIONS.CASH_MOVEMENTS,
     PERMISSIONS.CASH_CLOSE_ANY,
     PERMISSIONS.REPORTS_CASH,
+    PERMISSIONS.SUPPLIERS_READ,
+    PERMISSIONS.SUPPLIERS_MANAGE,
+    PERMISSIONS.PURCHASES_READ,
+    PERMISSIONS.PURCHASES_CREATE,
+    PERMISSIONS.PURCHASES_APPROVE,
+    PERMISSIONS.PURCHASES_RECEIVE,
+    PERMISSIONS.PURCHASES_RECEIVE_DIRECT,
+    PERMISSIONS.PURCHASES_CANCEL,
   ],
   cashier: [
     PERMISSIONS.PRODUCTS_READ,
@@ -184,5 +213,10 @@ export const ROLE_MATRIX: Record<SystemRoleCode, readonly Permission[]> = {
     PERMISSIONS.INVENTORY_ADJUST,
     PERMISSIONS.INVENTORY_TRANSFER,
     PERMISSIONS.INVENTORY_READ_COSTS,
+    PERMISSIONS.SUPPLIERS_READ,
+    PERMISSIONS.PURCHASES_READ,
+    PERMISSIONS.PURCHASES_CREATE,
+    PERMISSIONS.PURCHASES_RECEIVE,
+    PERMISSIONS.PURCHASES_RECEIVE_DIRECT,
   ],
 };
