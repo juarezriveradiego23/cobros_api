@@ -170,6 +170,39 @@ Contra la base `cobros` con la API de la rama en otro puerto, sin detener la del
 
 Los ejemplos con curl están en `../03-api/inventario.md`.
 
+## Prueba en vivo de ventas y caja
+
+Misma preparación que la del inventario (`db:seed`, `db:seed:qa` y la API de la rama en el 3100). El seed deja en
+`demo-b` las formas de pago, la caja `caja-1` de `principal`, los datos del ticket y `allow_negative_stock`
+encendido; `DEMOB-MAN-01` no tiene existencia sembrada.
+
+1. Antes de empezar, con `qa-admin`, cerrar las sesiones de `demo-b` que hayan quedado abiertas
+   (`GET /cash-sessions?status=open` y `POST /cash-sessions/:id/close` con `countedCash` igual al esperado y un
+   `reason`).
+2. Con `qa-cajero`, `qa-gerente` y `qa-admin` (tokens y PIN en variables, nunca impresos):
+   - 401 sin token en `/sales`, `/cash-registers`, `/cash-sessions/current` y `/payment-methods`;
+   - abrir `caja-1` con fondo `500.00` y repetir con la misma clave (`Idempotent-Replayed: true`);
+   - venta de 1 `DEMOB-SEM-1K` + 0.500 `DEMOB-CLA-KG` (total `152.00`) con tarjeta y efectivo; repetirla con la
+     misma clave y cuerpo (misma venta, la existencia baja una sola vez) y con otro cuerpo (409
+     `idempotency_key_reused`);
+   - venta de `DEMOB-MAN-01`: la cotización y el detalle traen `stockWarning: true`, el saldo queda negativo y
+     aparece en `GET /inventory/stock?negative=true` con `isNegative`;
+   - descuento global del 15 %: sin supervisor 403 `discount_authorization_required`; con `qa-gerente` 201 y una
+     fila `sales.discount_authorized` en la auditoría;
+   - cancelación: el cajero sin supervisor recibe 403 `cancel_authorization_required`; con `qa-gerente` la venta
+     queda `cancelled`, la tarjeta `voided` y la existencia regresa; repetir con la misma clave da
+     `Idempotent-Replayed: true` y con otra clave 409 `sale_already_cancelled`;
+   - entrada y retiro de efectivo, y un retiro mayor que el esperado (409 `insufficient_cash`);
+   - cierre con diferencia y corte (`GET /cash-sessions/:id/report`);
+   - con el token de `demo-b`, recursos de `demo` → 404.
+3. Al terminar, aunque un paso falle, cerrar con `qa-admin` cualquier sesión abierta de `demo-b`.
+4. `npm run inventory:reconcile` → 0 diferencias; revisar que el log de la API no tenga PIN, `Bearer `, la cookie
+   de refresco ni referencias de pago completas, y detener la API del 3100.
+
+Cada corrida deja ventas y movimientos nuevos en `demo-b` (folios `MATRIZ-…`) y baja la existencia de
+`DEMOB-MAN-01`. La integración de la app (`integration_test/pos_test.dart`) se corre contra la misma API; los
+comandos están en el `README.md` de `cobros_front`.
+
 ## Credenciales de prueba
 
 Las pruebas manuales, las pruebas en vivo con curl y la integración de Flutter usan usuarios de prueba de la
