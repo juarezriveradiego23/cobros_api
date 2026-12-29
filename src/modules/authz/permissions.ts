@@ -35,6 +35,7 @@ export const PERMISSIONS = {
   // `sales.discount.authorize` no cabe: permissions_code_check admite un solo punto.
   SALES_AUTHORIZE_DISCOUNT: 'sales.authorize_discount',
   PAYMENTS_VERIFY: 'payments.verify',
+  PAYMENTS_REFUND: 'payments.refund',
   CASH_OPEN: 'cash.open',
   CASH_CLOSE: 'cash.close',
   CASH_MOVEMENTS: 'cash.movements',
@@ -83,6 +84,7 @@ export const PERMISSION_DESCRIPTIONS: Record<Permission, string> = {
   'sales.cancel': 'Cancelar ventas o autorizarlo con su PIN',
   'sales.authorize_discount': 'Descontar sin límite o autorizarlo con su PIN',
   'payments.verify': 'Verificar o rechazar transferencias',
+  'payments.refund': 'Completar o rechazar reembolsos',
   'cash.open': 'Abrir una sesión de caja',
   'cash.close': 'Cerrar su sesión y ver su corte',
   'cash.movements': 'Entradas y retiros en su sesión',
@@ -158,6 +160,7 @@ export const ROLE_MATRIX: Record<SystemRoleCode, readonly Permission[]> = {
     PERMISSIONS.SALES_CANCEL,
     PERMISSIONS.SALES_AUTHORIZE_DISCOUNT,
     PERMISSIONS.PAYMENTS_VERIFY,
+    PERMISSIONS.PAYMENTS_REFUND,
     PERMISSIONS.CASH_OPEN,
     PERMISSIONS.CASH_CLOSE,
     PERMISSIONS.CASH_MOVEMENTS,
