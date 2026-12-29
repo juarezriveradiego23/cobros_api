@@ -28,14 +28,27 @@ export type ReconciliationIssue =
       kind: 'transfer_movements';
       organizationId: string;
       transferId: string;
+    }
+  | {
+      /**
+       * `row`: el tramo no liga una salida de venta sin costo con una entrada
+       * posterior con costo, o su costo o importe no cuadran. `outbound`: se
+       * resolvió más de lo vendido. `inbound`: la entrada costeó más de lo que
+       * cubrió del negativo.
+       */
+      kind: 'cost_resolution';
+      problem: 'row' | 'outbound' | 'inbound';
+      organizationId: string;
+      movementId: string;
+      resolutionId: string | null;
     };
 
 /** Cualquier cliente que pueda hacer `$queryRaw` (el raíz o una transacción). */
 export type ReconciliationClient = Pick<Tx, '$queryRaw'>;
 
 /**
- * Conciliación del libro contra los saldos y las transferencias (design
- * §12.3). Solo `SELECT`, sin transacción. Lista vacía = todo cuadra. La usan
+ * Conciliación del libro contra los saldos, las transferencias y las
+ * resoluciones de costo (design §12.3). Solo `SELECT`, sin transacción. Lista vacía = todo cuadra. La usan
  * las e2e (`expectReconciled`) y `npm run inventory:reconcile`.
  */
 @Injectable()
@@ -118,6 +131,39 @@ export class InventoryReconciliation {
           OR COALESCE(m.in_total, 0) <> COALESCE(i.received, 0))
       ORDER BY t.organization_id, t.id`;
 
+    // Resolución del costo de lo vendido sin existencia.
+    const resolutions = await client.$queryRaw<
+      {
+        problem: 'row' | 'outbound' | 'inbound';
+        organization_id: string;
+        movement_id: string;
+        resolution_id: string | null;
+      }[]
+    >`
+      SELECT 'row' AS problem, r.organization_id, r.outbound_movement_id AS movement_id, r.id AS resolution_id
+      FROM inventory_cost_resolutions r
+      JOIN inventory_movements o ON o.organization_id = r.organization_id AND o.id = r.outbound_movement_id
+      JOIN inventory_movements i ON i.organization_id = r.organization_id AND i.id = r.inbound_movement_id
+      WHERE (${org}::uuid IS NULL OR r.organization_id = ${org}::uuid)
+        AND NOT (o.type = 'sale' AND o.unit_cost IS NULL
+          AND i.quantity > 0 AND i.unit_cost IS NOT NULL AND i.sequence > o.sequence
+          AND r.unit_cost = i.unit_cost AND r.amount = round(r.quantity * r.unit_cost, 2))
+      UNION ALL
+      SELECT 'outbound', o.organization_id, o.id, NULL
+      FROM inventory_cost_resolutions r
+      JOIN inventory_movements o ON o.organization_id = r.organization_id AND o.id = r.outbound_movement_id
+      WHERE (${org}::uuid IS NULL OR r.organization_id = ${org}::uuid)
+      GROUP BY o.organization_id, o.id, o.quantity
+      HAVING SUM(r.quantity) > -o.quantity
+      UNION ALL
+      SELECT 'inbound', i.organization_id, i.id, NULL
+      FROM inventory_cost_resolutions r
+      JOIN inventory_movements i ON i.organization_id = r.organization_id AND i.id = r.inbound_movement_id
+      WHERE (${org}::uuid IS NULL OR r.organization_id = ${org}::uuid)
+      GROUP BY i.organization_id, i.id, i.quantity, i.on_hand_after
+      HAVING SUM(r.quantity) > LEAST(i.quantity, GREATEST(0, -(i.on_hand_after - i.quantity)))
+      ORDER BY 2, 3`;
+
     return [
       ...balances.map((row): ReconciliationIssue => ({
         kind: 'balance',
@@ -142,6 +188,13 @@ export class InventoryReconciliation {
         kind: 'transfer_movements',
         organizationId: row.organization_id,
         transferId: row.transfer_id,
+      })),
+      ...resolutions.map((row): ReconciliationIssue => ({
+        kind: 'cost_resolution',
+        problem: row.problem,
+        organizationId: row.organization_id,
+        movementId: row.movement_id,
+        resolutionId: row.resolution_id,
       })),
     ];
   }

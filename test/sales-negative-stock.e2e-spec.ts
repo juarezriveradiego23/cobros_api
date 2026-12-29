@@ -271,7 +271,7 @@ describe('Ventas: existencias negativas (e2e)', () => {
     expect(await cancellationCost(sale.body.id)).toBe('12.0000');
   });
 
-  it('N10: 3 a 15.0000 + cancelación de la venta N1 (2 sin costo) → 5, sin costo, promedio 15.0000', async () => {
+  it('N10: 3 a 15.0000 + cancelación de la venta N1 ya resuelta a 15.0000 → 5, entra a 15.0000, promedio 15.0000', async () => {
     const v = await createSellable(server, adminToken, pza, { price: '10.00' });
     const sale = await sell(v.id, '2', '20.00').expect(201);
     await adjust(
@@ -290,7 +290,8 @@ describe('Ventas: existencias negativas (e2e)', () => {
     await cancel(sale.body.id);
     expect(await onHand(prisma, org.id, v.id, warehouseId)).toBe('5.000');
     expect(await average(v.id)).toBe('15.0000');
-    expect(await cancellationCost(sale.body.id)).toBeNull();
+    // La entrada de 5 resolvió las 2 vendidas: la cancelación entra a su costo resuelto.
+    expect(await cancellationCost(sale.body.id)).toBe('15.0000');
   });
 
   it('criterio 15: con allow_negative_stock apagado → 409 insufficient_stock con la partida y nada guardado', async () => {

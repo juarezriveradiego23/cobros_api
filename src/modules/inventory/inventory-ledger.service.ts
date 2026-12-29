@@ -4,11 +4,14 @@ import {
   type InventoryMovementType,
 } from '../../generated/prisma/client.js';
 import {
+  allocateCostResolution,
   planInbound,
   planInboundWithoutCost,
   planOutbound,
   planRelease,
   planReserve,
+  resolvedUnitCost,
+  type PendingOutbound,
 } from './domain/costing.js';
 import { attachLines, type PlannedMovement } from './domain/movement-lines.js';
 import {
@@ -25,6 +28,10 @@ import {
   unitCostRequired,
 } from './inventory-errors.js';
 import type { Tx } from './inventory-tx.js';
+import {
+  pendingCostOutbounds,
+  saleOutboundResolutions,
+} from './stock-queries.js';
 
 type Decimal = Prisma.Decimal;
 
@@ -53,8 +60,12 @@ export type LedgerLine =
       warehouseId: string;
       quantity: Decimal;
       /**
-       * Ausente: usa el promedio vigente. `null` (sin costo, el promedio no
-       * cambia) solo con `sale_cancellation`; con otro tipo es un bug (Error).
+       * Ausente: usa el promedio vigente (y no resuelve ventas pendientes de
+       * costo). Un `Decimal` es el costo del documento: si la existencia es
+       * negativa, costea las salidas pendientes (FIFO). `null` (sin costo, el
+       * promedio no cambia) solo con `sale_cancellation`: entra al costo
+       * resuelto de su salida si lo hay, si no sin costo; con otro tipo es un
+       * bug (Error).
        */
       unitCost?: Decimal | null;
       line?: number;
@@ -111,6 +122,18 @@ export interface LockedStock extends LedgerBalance {
   sku: string;
   productId: string;
   unit: { id: string; symbol: string; precision: number };
+}
+
+/** Tramo de costo resuelto que registró `record` (fila de `inventory_cost_resolutions`). */
+export interface LedgerCostResolution {
+  id: string;
+  variantId: string;
+  warehouseId: string;
+  outboundMovementId: string;
+  inboundMovementId: string;
+  quantity: Decimal;
+  unitCost: Decimal;
+  amount: Decimal;
 }
 
 export interface LedgerMovement {
@@ -367,12 +390,21 @@ export class InventoryLedgerService {
   /**
    * Registra los movimientos en el orden de `lines` y actualiza los saldos.
    * Nada se escribe si una línea falla. Devuelve los movimientos (con `line`,
-   * en el orden de `lines`) y un saldo final por clave.
+   * en el orden de `lines`), un saldo final por clave y los tramos de costo
+   * resuelto: una entrada con costo del documento sobre existencia negativa
+   * costea, FIFO por `sequence`, las salidas de venta sin costo de ventas
+   * vigentes (`allocateCostResolution`). Las salidas pendientes se leen con
+   * la fila del saldo ya bloqueada, así que una venta en negativo y una
+   * entrada simultánea sobre el mismo saldo se serializan.
    */
   async record(
     tx: Tx,
     input: RecordMovementsInput,
-  ): Promise<{ movements: LedgerMovement[]; balances: LedgerBalance[] }> {
+  ): Promise<{
+    movements: LedgerMovement[];
+    balances: LedgerBalance[];
+    resolutions: LedgerCostResolution[];
+  }> {
     if (input.lines.length === 0) {
       throw new Error('InventoryLedgerService.record: lines vacío');
     }
@@ -429,7 +461,19 @@ export class InventoryLedgerService {
     );
     const planned: PlannedMovement[] = [];
     const data: Prisma.InventoryMovementCreateManyInput[] = [];
-    for (const line of lines) {
+    // Salidas pendientes de costo por clave, leídas una vez y descontadas en
+    // memoria conforme las cubren las entradas de esta llamada.
+    const pendingByKey = new Map<string, PendingOutbound[]>();
+    const allocations: {
+      lineIndex: number;
+      variantId: string;
+      warehouseId: string;
+      outboundMovementId: string;
+      quantity: Decimal;
+      unitCost: Decimal;
+      amount: Decimal;
+    }[] = [];
+    for (const [lineIndex, line] of lines.entries()) {
       const key = stockKey(line.warehouseId, line.variantId);
       const stock = locked.get(key)!;
       const current = state.get(key)!;
@@ -453,12 +497,62 @@ export class InventoryLedgerService {
         ) {
           throw initialStockExists(line.line, stock.sku);
         }
+        // Costo del documento; la cancelación sin costo toma el resuelto.
+        let documentCost = line.unitCost;
+        if (line.type === 'sale_cancellation' && line.unitCost == null) {
+          documentCost = resolvedUnitCost(
+            await saleOutboundResolutions(tx, {
+              organizationId: input.organizationId,
+              saleId: input.source.saleId!,
+              variantId: line.variantId,
+              warehouseId: line.warehouseId,
+            }),
+          );
+        }
         const plan =
-          line.type === 'sale_cancellation' && line.unitCost == null
+          line.type === 'sale_cancellation' && documentCost == null
             ? planInboundWithoutCost(current, line.quantity)
-            : planInbound(current, line.quantity, line.unitCost ?? null);
+            : planInbound(current, line.quantity, documentCost ?? null);
         if ('problem' in plan) {
           throw unitCostRequired(line.line, stock.sku);
+        }
+        if (documentCost != null && current.onHand.isNegative()) {
+          let pending = pendingByKey.get(key);
+          if (!pending) {
+            pending = await pendingCostOutbounds(tx, {
+              organizationId: input.organizationId,
+              variantId: line.variantId,
+              warehouseId: line.warehouseId,
+              excludeSaleId:
+                line.type === 'sale_cancellation'
+                  ? input.source.saleId
+                  : undefined,
+            });
+            pendingByKey.set(key, pending);
+          }
+          const slices = allocateCostResolution({
+            onHandBefore: current.onHand,
+            quantity: line.quantity,
+            unitCost: documentCost,
+            pending,
+          });
+          for (const slice of slices) {
+            const outbound = pending.find(
+              (p) => p.movementId === slice.movementId,
+            )!;
+            outbound.pendingQuantity = outbound.pendingQuantity.minus(
+              slice.quantity,
+            );
+            allocations.push({
+              lineIndex,
+              variantId: line.variantId,
+              warehouseId: line.warehouseId,
+              outboundMovementId: slice.movementId,
+              quantity: slice.quantity,
+              unitCost: slice.unitCost,
+              amount: slice.amount,
+            });
+          }
         }
         quantity = line.quantity;
         ({ unitCost, onHandAfter, averageCostAfter } = plan);
@@ -521,6 +615,32 @@ export class InventoryLedgerService {
       }),
     );
 
+    let resolutions: LedgerCostResolution[] = [];
+    if (allocations.length > 0) {
+      const created = await tx.inventoryCostResolution.createManyAndReturn({
+        data: allocations.map((a) => ({
+          organizationId: input.organizationId,
+          variantId: a.variantId,
+          warehouseId: a.warehouseId,
+          outboundMovementId: a.outboundMovementId,
+          inboundMovementId: movements[a.lineIndex].id,
+          quantity: a.quantity,
+          unitCost: a.unitCost,
+          amount: a.amount,
+        })),
+      });
+      resolutions = created.map((r) => ({
+        id: r.id,
+        variantId: r.variantId,
+        warehouseId: r.warehouseId,
+        outboundMovementId: r.outboundMovementId,
+        inboundMovementId: r.inboundMovementId,
+        quantity: r.quantity,
+        unitCost: r.unitCost,
+        amount: r.amount,
+      }));
+    }
+
     const balances: LedgerBalance[] = [];
     for (const [key, stock] of locked) {
       const final = state.get(key)!;
@@ -534,7 +654,7 @@ export class InventoryLedgerService {
       });
       balances.push(toBalance(updated));
     }
-    return { movements, balances };
+    return { movements, balances, resolutions };
   }
 
   /**
