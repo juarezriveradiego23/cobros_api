@@ -441,6 +441,80 @@ describe('Reembolsos (e2e)', () => {
     }).expect(404);
   });
 
+  it('completar o rechazar el reembolso no cambia el corte de la sesión ya cerrada (voided.transfers incluido)', async () => {
+    const cashier = await createUser(prisma, {
+      organization: org,
+      roles: ['cashier'],
+    });
+    const token = await tokenFor(server, org, cashier);
+    const closedSession = (
+      await openSession(
+        server,
+        token,
+        (await createCashRegister(prisma, org)).id,
+      )
+    ).id;
+    const refunds: { id: string; paymentId: string }[] = [];
+    for (let i = 0; i < 2; i++) {
+      const sale = await confirmSale(
+        server,
+        token,
+        saleBody(
+          [{ variantId, quantity: '1' }],
+          [
+            { method: 'card', amount: '40.00', reference: 'AUT-1' },
+            { method: 'transfer', amount: '60.00', reference: 'SPEI 1' },
+          ],
+          '100.00',
+        ),
+      ).expect(201);
+      const paymentId = sale.body.payments[1].id as string;
+      await request(server)
+        .post(`/api/v1/payments/${paymentId}/verify`)
+        .set(bearer(managerToken))
+        .set('Idempotency-Key', newKey())
+        .expect(200);
+      await cancel(sale.body.id as string);
+      refunds.push(
+        await prisma.refund.findFirstOrThrow({ where: { paymentId } }),
+      );
+    }
+    await request(server)
+      .post(`/api/v1/cash-sessions/${closedSession}/close`)
+      .set(bearer(token))
+      .set('Idempotency-Key', newKey())
+      .send({ countedCash: '0.00' })
+      .expect(200);
+    const report = () => get(`/cash-sessions/${closedSession}/report`);
+    const before = await report().expect(200);
+    expect(before.body.preliminary).toBe(false);
+    expect(before.body.voided.transfers).toEqual({
+      count: 2,
+      amount: '120.00',
+    });
+    await decide(refunds[0].id, 'complete', {
+      method: 'transfer',
+      reference: 'RASTREO 1',
+    }).expect(200);
+    const afterComplete = await report().expect(200);
+    expect(afterComplete.body).toEqual(before.body);
+    await decide(refunds[1].id, 'reject', { reason: 'No procede' }).expect(
+      200,
+    );
+    const afterReject = await report().expect(200);
+    expect(afterReject.body).toEqual(before.body);
+    expect(
+      (
+        await prisma.payment.findMany({
+          where: { id: { in: refunds.map((r) => r.paymentId) } },
+          select: { status: true },
+        })
+      )
+        .map((p) => p.status)
+        .sort(),
+    ).toEqual(['refund_rejected', 'refunded']);
+  });
+
   it('el efectivo de la cancelación sigue saliendo de la caja y nace completado: completarlo → 409', async () => {
     const before = await get(
       `/cash-sessions/${sessionId}/report`,
