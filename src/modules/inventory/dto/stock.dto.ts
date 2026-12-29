@@ -78,7 +78,7 @@ export const queryBoolean = ({ value }: { value: unknown }) =>
   value === 'true' ? true : value === 'false' ? false : value;
 
 /** Lista de query separada por comas → arreglo (`"a,b"` → `["a", "b"]`). */
-const commaList = ({ value }: { value: unknown }) =>
+export const commaList = ({ value }: { value: unknown }) =>
   typeof value === 'string'
     ? value
         .split(',')
