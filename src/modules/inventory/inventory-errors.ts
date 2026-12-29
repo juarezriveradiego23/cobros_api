@@ -143,6 +143,12 @@ export const warehouseHasOpenTransfers = () =>
     { errorCode: 'warehouse_has_open_transfers' },
   );
 
+export const warehouseInUse = () =>
+  new ConflictException(
+    'Una caja activa usa este almacén; cámbiale el almacén o desactívala primero',
+    { errorCode: 'warehouse_in_use' },
+  );
+
 export const adjustmentNotFound = () =>
   new NotFoundException('El ajuste no existe', {
     errorCode: 'adjustment_not_found',

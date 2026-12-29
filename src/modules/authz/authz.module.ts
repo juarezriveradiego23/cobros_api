@@ -5,7 +5,10 @@ import {
   MetadataScanner,
   Reflector,
 } from '@nestjs/core';
-import { findUndeclaredRoutes } from './route-declarations.js';
+import {
+  findConflictingRoutes,
+  findUndeclaredRoutes,
+} from './route-declarations.js';
 
 /**
  * Comprobación al arrancar: si algún endpoint no declara cómo se autoriza, la
@@ -30,7 +33,17 @@ export class AuthzModule implements OnApplicationBootstrap {
     );
     if (missing.length > 0) {
       throw new Error(
-        `Rutas sin declaración de permisos (@Public, @RequirePermissions o @AnyAuthenticated): ${missing.join(', ')}`,
+        `Rutas sin declaración de permisos (@Public, @RequirePermissions, @RequireAnyPermission o @AnyAuthenticated): ${missing.join(', ')}`,
+      );
+    }
+    const conflicting = findConflictingRoutes(
+      this.discovery.getControllers(),
+      this.scanner,
+      this.reflector,
+    );
+    if (conflicting.length > 0) {
+      throw new Error(
+        `Rutas con @RequirePermissions y @RequireAnyPermission a la vez: ${conflicting.join(', ')}`,
       );
     }
   }

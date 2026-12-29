@@ -11,6 +11,7 @@ import {
   type InventorySeedSummary,
   seedInventorySample,
 } from './inventory-seed.js';
+import { DEMO_B_POS, type PosSeedSummary, seedPosSample } from './pos-seed.js';
 import {
   DEMO_ORGANIZATION,
   EXTRA_ORGANIZATION,
@@ -27,6 +28,7 @@ export interface QaPins {
   seedAdmin: string;
   admin: string;
   cashier: string;
+  manager: string;
   warehouse: string;
 }
 
@@ -55,6 +57,13 @@ export const QA_USERS: readonly QaUserSpec[] = [
     pin: 'cashier',
   },
   {
+    username: 'qa-gerente',
+    role: 'manager',
+    employeeNumber: 'QA-GER',
+    lastName: 'Gerente',
+    pin: 'manager',
+  },
+  {
     username: 'qa-almacen',
     role: 'warehouse_keeper',
     employeeNumber: 'QA-ALM',
@@ -70,6 +79,7 @@ export interface QaSeedSummary {
   organization: OrganizationSeedSummary;
   catalog: CatalogSeedSummary;
   inventory: InventorySeedSummary;
+  pos: PosSeedSummary;
   users: { username: string; outcome: QaUserOutcome }[];
 }
 
@@ -77,7 +87,8 @@ const hasher = new PinHasher();
 
 /**
  * Usuarios QA en `demo-b` (solo desarrollo y pruebas). Idempotente: asegura
- * permisos, la organización, su catálogo y sus existencias de ejemplo; crea los usuarios que
+ * permisos, la organización, su catálogo, sus existencias y su ejemplo del POS
+ * (caja, ticket y negativos); crea los usuarios que
  * falten con el PIN de su variable y `mustChangePin = false`; restablece los
  * que no entran con ese PIN o están bloqueados, inactivos, con intentos
  * fallidos o con cambio de PIN pendiente; no toca los que están bien. Nunca
@@ -107,6 +118,7 @@ export async function seedQaUsers(
     organizationId,
     DEMO_B_INVENTORY,
   );
+  const pos = await seedPosSample(tx, organizationId, DEMO_B_POS);
 
   const branch = await tx.branch.findUniqueOrThrow({
     where: { organizationId_code: { organizationId, code: 'matriz' } },
@@ -188,5 +200,5 @@ export async function seedQaUsers(
     });
     users.push({ username: spec.username, outcome });
   }
-  return { organization, catalog, inventory, users };
+  return { organization, catalog, inventory, pos, users };
 }

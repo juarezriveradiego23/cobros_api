@@ -16,15 +16,30 @@ import {
   DEMO_INVENTORY,
   type SampleStock,
 } from '../src/database/seed/inventory-seed.js';
+import {
+  DEMO_B_POS,
+  DEMO_POS,
+  PAYMENT_METHODS,
+  type SamplePos,
+  seedPosSample,
+} from '../src/database/seed/pos-seed.js';
 import { ean13CheckDigit } from '../src/modules/catalog/domain/ean13.js';
 import {
   ROLE_MATRIX,
   type SystemRoleCode,
 } from '../src/modules/authz/permissions.js';
-import { createTestPrisma, TEST_ADMIN_PIN } from './support/fixtures.js';
+import {
+  createOrganization,
+  createTestPrisma,
+  TEST_ADMIN_PIN,
+} from './support/fixtures.js';
 import { expectReconciled } from './support/inventory.js';
+import { createCashRegister } from './support/sales.js';
 
-/** Tablas del catálogo cuyo `max(updated_at)` no debe moverse. */
+/**
+ * Tablas cuyo `max(updated_at)` no debe moverse en la segunda corrida: las del
+ * catálogo y, desde las ventas, las de criterio 27.
+ */
 const CATALOG_TABLES = [
   'units',
   'categories',
@@ -35,10 +50,17 @@ const CATALOG_TABLES = [
   'barcodes',
   'product_images',
   'inventories',
+  'payment_methods',
+  'cash_registers',
+  'permissions',
+  'organizations',
+  'branches',
 ] as const;
 
 // AC 12, 26, 27 y 6: el seed es idempotente, no toca al admin existente y
 // siembra unidades y un catálogo de ejemplo distinto en demo y demo-b.
+// Ventas (criterio 27): formas de pago, caja-1, datos del ticket y
+// allow_negative_stock, sin cambios en la segunda corrida.
 describe('Seed (e2e)', () => {
   let prisma: PrismaClient;
 
@@ -72,6 +94,8 @@ describe('Seed (e2e)', () => {
       movements,
       adjustments,
       adjustmentItems,
+      paymentMethods,
+      cashRegisters,
     ] = await Promise.all([
       prisma.organization.count(),
       prisma.branch.count(),
@@ -93,6 +117,8 @@ describe('Seed (e2e)', () => {
       prisma.inventoryMovement.count(),
       prisma.stockAdjustment.count(),
       prisma.stockAdjustmentItem.count(),
+      prisma.paymentMethod.count(),
+      prisma.cashRegister.count(),
     ]);
     const admin = await prisma.user.findFirstOrThrow({
       where: {
@@ -138,6 +164,8 @@ describe('Seed (e2e)', () => {
         movements,
         adjustments,
         adjustmentItems,
+        paymentMethods,
+        cashRegisters,
       },
       admin,
       updatedAt,
@@ -171,6 +199,16 @@ describe('Seed (e2e)', () => {
       updated: [],
     });
     expect(summary.organizations[0].existing).toContain('unidades');
+    expect(summary.organizations[0].existing).toContain('formas de pago');
+    expect(summary.organizations[0].pos).toEqual({
+      created: [],
+      existing: [
+        'existencias negativas permitidas',
+        'caja caja-1',
+        'datos del ticket',
+      ],
+      updated: [],
+    });
     // global-setup ya sembró cobros_test: los cinco productos existían.
     expect(summary.organizations[0].catalog).toEqual({
       created: 0,
@@ -314,6 +352,107 @@ describe('Seed (e2e)', () => {
     ]);
   });
 
+  /** Negativos, formas de pago, `caja-1` en `matriz` y datos del ticket (criterio 27). */
+  async function expectPosSample(organizationCode: string, sample: SamplePos) {
+    const org = await prisma.organization.findUniqueOrThrow({
+      where: { code: organizationCode },
+      include: {
+        paymentMethods: { orderBy: { sortOrder: 'asc' } },
+        branches: { where: { code: 'matriz' } },
+      },
+    });
+    expect([
+      org.allowNegativeStock,
+      org.tradeName,
+      org.ticketFooter,
+      org.ticketUpdatedAt,
+    ]).toEqual([true, sample.tradeName, sample.ticketFooter, null]);
+    expect(
+      org.paymentMethods.map((m) => [m.code, m.name, m.sortOrder]),
+    ).toEqual(PAYMENT_METHODS.map((m) => [m.code, m.name, m.sortOrder]));
+    const [matriz] = org.branches;
+    expect([matriz.address, matriz.phone, matriz.ticketUpdatedAt]).toEqual([
+      sample.address,
+      sample.phone,
+      null,
+    ]);
+    const registers = await prisma.cashRegister.findMany({
+      where: { organizationId: org.id },
+      include: { warehouse: true },
+    });
+    expect(
+      registers.map((r) => [
+        r.code,
+        r.name,
+        r.isActive,
+        r.branchId,
+        r.warehouse.code,
+        r.warehouse.isDefault,
+      ]),
+    ).toEqual([['caja-1', 'Caja 1', true, matriz.id, 'principal', true]]);
+  }
+
+  it('demo: existencias negativas, formas de pago, caja-1 y datos del ticket (criterio 27)', async () => {
+    await expectPosSample(DEMO_ORGANIZATION.code, DEMO_POS);
+  });
+
+  it('seedPosSample no pisa datos del ticket ya editados ni una caja-1 existente', async () => {
+    const org = await createOrganization(prisma);
+    const register = await createCashRegister(prisma, org, {
+      code: 'caja-1',
+      name: 'Mostrador',
+    });
+    await prisma.organization.update({
+      where: { id: org.id },
+      data: { ticketFooter: 'Pie propio' },
+    });
+    await prisma.branch.update({
+      where: { id: org.branchId },
+      data: { phone: '33 0000 0000', ticketUpdatedAt: new Date() },
+    });
+    const run = () =>
+      prisma.$transaction((tx) => seedPosSample(tx, org.id, DEMO_POS));
+
+    expect(await run()).toEqual({
+      created: [],
+      existing: ['caja caja-1'],
+      updated: ['existencias negativas permitidas', 'datos del ticket'],
+    });
+    const after = await prisma.organization.findUniqueOrThrow({
+      where: { id: org.id },
+      include: { branches: true, cashRegisters: true },
+    });
+    expect([
+      after.allowNegativeStock,
+      after.tradeName,
+      after.ticketFooter,
+    ]).toEqual([true, DEMO_POS.tradeName, 'Pie propio']);
+    // La sucursal ya la editó un usuario: ni dirección ni teléfono.
+    expect([after.branches[0].address, after.branches[0].phone]).toEqual([
+      null,
+      '33 0000 0000',
+    ]);
+    expect(after.cashRegisters.map((r) => [r.id, r.name])).toEqual([
+      [register.id, 'Mostrador'],
+    ]);
+
+    expect(await run()).toEqual({
+      created: [],
+      existing: [
+        'existencias negativas permitidas',
+        'caja caja-1',
+        'datos del ticket',
+      ],
+      updated: [],
+    });
+    expect(
+      await prisma.organization.findUniqueOrThrow({
+        where: { id: org.id },
+        include: { branches: true, cashRegisters: true },
+      }),
+    ).toEqual(after);
+  });
+
   it('los códigos del ejemplo son EAN-13 válidos', () => {
     for (const sample of [...DEMO_CATALOG, ...DEMO_B_CATALOG]) {
       for (const { barcodes } of sample.variants) {
@@ -347,7 +486,9 @@ describe('Seed (e2e)', () => {
     for (const org of second.organizations) {
       expect(org).toMatchObject({ created: [], updated: [] });
       expect(org.existing).toContain('unidades');
+      expect(org.pos).toMatchObject({ created: [], updated: [] });
     }
+    await expectPosSample(EXTRA_ORGANIZATION.code, DEMO_B_POS);
     expect(second.organizations[1].catalog).toEqual({
       created: 0,
       existing: DEMO_B_CATALOG.length,

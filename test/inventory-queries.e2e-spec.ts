@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { Prisma, type PrismaClient } from '../src/generated/prisma/client.js';
+import { InventoryLedgerService } from '../src/modules/inventory/inventory-ledger.service.js';
 import type {
   KardexPage,
   ProductStock,
@@ -28,6 +29,7 @@ import {
   newKey,
   stockIn,
 } from './support/inventory.js';
+import { insertBareSale } from './support/sales.js';
 
 // Consultas: existencias, buscador, kardex y mínimos (design §5.8, §9.2,
 // §9.3.2, §9.4; AC 22 y NIT N3).
@@ -368,6 +370,65 @@ describe('Inventario: consultas (e2e)', () => {
       expect(nonZero.total).toBe(2);
     });
 
+    it('negative=true: solo existencias < 0, con isNegative; kardex con el documento de la venta (§12.3)', async () => {
+      const variant = (await createVariantFor(server, token, pza)).id;
+      const saleId = await insertBareSale(prisma, org, principal);
+      const folio = (
+        await prisma.sale.findUniqueOrThrow({
+          where: { id: saleId },
+          select: { folio: true },
+        })
+      ).folio;
+      await prisma.organization.update({
+        where: { id: org.id },
+        data: { allowNegativeStock: true },
+      });
+      try {
+        await prisma.$transaction((tx) =>
+          app.get(InventoryLedgerService).record(tx, {
+            organizationId: org.id,
+            actorId: null,
+            source: { saleId },
+            lines: [
+              {
+                direction: 'outbound',
+                type: 'sale',
+                variantId: variant,
+                warehouseId: principal,
+                quantity: new Prisma.Decimal('2'),
+              },
+            ],
+            allowNegative: true,
+          }),
+        );
+      } finally {
+        await prisma.organization.update({
+          where: { id: org.id },
+          data: { allowNegativeStock: false },
+        });
+      }
+      const negative = await stock({ negative: 'true' });
+      expect(
+        negative.items.map((i) => [i.variant.id, i.onHand, i.isNegative]),
+      ).toEqual([[variant, '-2', true]]);
+      expect(negative.total).toBe(1);
+      const all = await stock({ search: 'jamon serr' });
+      expect(all.items.every((i) => i.isNegative === false)).toBe(true);
+      const both = await stock({ negative: 'false', search: 'jamon serr' });
+      expect(both.total).toBe(all.total);
+      const kardex = await get(kardexPath(variant));
+      expect(kardex.status, JSON.stringify(kardex.body)).toBe(200);
+      expect((kardex.body as KardexPage).items).toMatchObject([
+        {
+          type: 'sale',
+          direction: 'outbound',
+          quantity: '-2',
+          onHandAfter: '-2',
+          document: { type: 'sale', id: saleId, folio },
+          unitCost: null,
+        },
+      ]);
+    });
     it('el cajero lee existencias sin claves de costo', async () => {
       const res = await get('/inventory/stock', cashierToken).query({
         search: 'jamon serr',
@@ -382,6 +443,7 @@ describe('Inventario: consultas (e2e)', () => {
     it('query inválida → 400', async () => {
       for (const query of [
         { belowMinimum: 'yes' },
+        { negative: 'x' },
         { warehouseId: 'abc' },
         { pageSize: '101' },
         { search: '' },
@@ -417,6 +479,7 @@ describe('Inventario: consultas (e2e)', () => {
         available: '0',
         minimum: null,
         belowMinimum: false,
+        isNegative: false,
         updatedAt: null,
         averageCost: null,
         stockValue: '0.00',
@@ -574,6 +637,7 @@ describe('Inventario: consultas (e2e)', () => {
         available: '0',
         minimum: null,
         belowMinimum: false,
+        isNegative: false,
         updatedAt: null,
         averageCost: null,
         stockValue: '0.00',

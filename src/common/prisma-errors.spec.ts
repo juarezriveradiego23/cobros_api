@@ -2,6 +2,7 @@ import { HttpException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import {
   CONCURRENT_UPDATE_MESSAGE,
+  SALES_CONCURRENT_UPDATE_MESSAGE,
   STOCK_CONCURRENT_UPDATE_MESSAGE,
   constraintName,
   mapConstraintError,
@@ -219,6 +220,74 @@ describe('mapConstraintError', () => {
       );
     },
   );
+
+  it.each([
+    ['P2002', 'cash_registers_org_code_key', 409, 'cash_register_code_taken'],
+    [
+      'P2002',
+      'cash_sessions_one_open_per_register_key',
+      409,
+      'cash_register_busy',
+    ],
+    [
+      'P2002',
+      'cash_sessions_one_open_per_cashier_key',
+      409,
+      'cash_session_already_open',
+    ],
+    ['P2002', 'commerce_operations_pkey', 409, 'idempotency_key_reused'],
+    ['P2002', 'sales_org_operation_key', 409, 'idempotency_key_reused'],
+    ['P2002', 'commerce_operations_sale_kind_key', 409, 'concurrent_update'],
+    ['P2002', 'commerce_operations_session_kind_key', 409, 'concurrent_update'],
+    [
+      'P2002',
+      'commerce_operations_cash_movement_key',
+      409,
+      'concurrent_update',
+    ],
+    ['P2002', 'commerce_operations_payment_key', 409, 'concurrent_update'],
+    ['P2002', 'sales_org_folio_key', 409, 'concurrent_update'],
+    ['P2002', 'sales_org_branch_folio_number_key', 409, 'concurrent_update'],
+    [
+      'P2002',
+      'inventory_movements_sale_variant_type_key',
+      409,
+      'concurrent_update',
+    ],
+    ['P2002', 'cash_movements_sale_type_key', 409, 'concurrent_update'],
+    ['P2002', 'payments_one_cash_key', 409, 'concurrent_update'],
+    ['P2002', 'sale_discounts_one_global_key', 409, 'concurrent_update'],
+    ['P2003', 'cash_registers_org_branch_fkey', 400, 'invalid_branch'],
+    [
+      'P2003',
+      'cash_registers_org_branch_warehouse_fkey',
+      400,
+      'invalid_warehouse',
+    ],
+    ['P2003', 'payments_org_method_fkey', 400, 'invalid_payment_method'],
+    ['P2002', 'sale_items_sale_variant_key', 400, 'validation_failed'],
+    ['P2003', 'sale_items_org_variant_fkey', 400, 'invalid_variant'],
+  ] as const)(
+    'ventas y caja (§11.1): %s de %s → %i %s',
+    (code, index, status, errorCode) => {
+      expectHttp(
+        mapConstraintError(adapterError(code, { index })),
+        status,
+        errorCode,
+      );
+    },
+  );
+
+  it('concurrent_update de ventas y caja usa SALES_CONCURRENT_UPDATE_MESSAGE', () => {
+    expect(
+      mapConstraintError(
+        adapterError('P2002', { index: 'sales_org_folio_key' }),
+      )?.message,
+    ).toBe(SALES_CONCURRENT_UPDATE_MESSAGE);
+    expect(SALES_CONCURRENT_UPDATE_MESSAGE).toBe(
+      'Otra operación modificó la venta o la caja al mismo tiempo; vuelve a intentarlo',
+    );
+  });
 
   it('concurrent_update de existencias usa STOCK_CONCURRENT_UPDATE_MESSAGE; el catálogo conserva el suyo', () => {
     expect(

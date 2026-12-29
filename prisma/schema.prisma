@@ -50,14 +50,21 @@ enum UserStatus {
 }
 
 model Organization {
-  id        String             @id @default(uuid(7)) @db.Uuid
-  code      String             @unique @db.Citext
-  name      String
-  status    OrganizationStatus @default(active)
-  /// Prevista para el POS: hoy ningún comando la usa (sin UI ni endpoint).
-  allowNegativeStock Boolean   @default(false) @map("allow_negative_stock")
-  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                   String             @id @default(uuid(7)) @db.Uuid
+  code                 String             @unique @db.Citext
+  name                 String
+  status               OrganizationStatus @default(active)
+  /// Permite que una venta del POS deje existencias negativas.
+  allowNegativeStock   Boolean            @default(false) @map("allow_negative_stock")
+  /// Nombre comercial del ticket (1 a 80); NULL → se usa `name`.
+  tradeName            String?            @map("trade_name")
+  /// Pie del ticket (≤ 300 caracteres, ≤ 5 renglones).
+  ticketFooter         String?            @map("ticket_footer")
+  ticketUpdatedAt      DateTime?          @map("ticket_updated_at") @db.Timestamptz(3)
+  /// Descuento máximo por partida sin autorización (0.00 a 100.00).
+  discountLimitPercent Decimal            @default(10.00) @map("discount_limit_percent") @db.Decimal(5, 2)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   branches   Branch[]
   users      User[]
@@ -71,21 +78,30 @@ model Organization {
 
   inventoryOperations InventoryOperation[]
 
+  paymentMethods     PaymentMethod[]
+  cashRegisters      CashRegister[]
+  commerceOperations CommerceOperation[]
+
   @@map("organizations")
 }
 
 model Branch {
-  id             String   @id @default(uuid(7)) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  code           String
-  name           String
-  isActive       Boolean  @default(true) @map("is_active")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id              String    @id @default(uuid(7)) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  code            String
+  name            String
+  isActive        Boolean   @default(true) @map("is_active")
+  /// Datos del ticket: dirección (≤ 200) y teléfono (^[0-9 +()-]{1,20}$).
+  address         String?   @map("address")
+  phone           String?   @map("phone")
+  ticketUpdatedAt DateTime? @map("ticket_updated_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  warehouses   Warehouse[]
-  employees    Employee[]
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  warehouses    Warehouse[]
+  employees     Employee[]
+  cashRegisters CashRegister[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, code])
@@ -105,12 +121,16 @@ model Warehouse {
 
   branch Branch @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict)
 
-  inventories          Inventory[]
-  stockAdjustments     StockAdjustment[]
-  transfersOut         StockTransfer[]   @relation("StockTransferSource")
-  transfersIn          StockTransfer[]   @relation("StockTransferDestination")
+  inventories      Inventory[]
+  stockAdjustments StockAdjustment[]
+  transfersOut     StockTransfer[]   @relation("StockTransferSource")
+  transfersIn      StockTransfer[]   @relation("StockTransferDestination")
+  cashRegisters    CashRegister[]
+  cashSessions     CashSession[]
 
   @@unique([organizationId, id])
+  // FK compuesta de cajas y sesiones: el almacén es de la sucursal.
+  @@unique([organizationId, branchId, id], map: "warehouses_org_branch_id_key")
   @@unique([organizationId, code])
   // Un solo almacén por defecto por sucursal.
   @@unique([branchId], where: { isDefault: true })
@@ -166,6 +186,19 @@ model User {
   receivedStockTransfers     StockTransfer[]      @relation("StockTransferReceivedBy")
   cancelledStockTransfers    StockTransfer[]      @relation("StockTransferCancelledBy")
   createdInventoryOperations InventoryOperation[] @relation("InventoryOperationCreatedBy")
+
+  createdCashRegisters       CashRegister[]       @relation("CashRegisterCreatedBy")
+  cashSessions               CashSession[]        @relation("CashSessionCashier")
+  closedCashSessions         CashSession[]        @relation("CashSessionClosedBy")
+  createdCashMovements       CashMovement[]       @relation("CashMovementCreatedBy")
+  discountAuthorizedSales    Sale[]               @relation("SaleDiscountAuthorizedBy")
+  cancelledSales             Sale[]               @relation("SaleCancelledBy")
+  cancelAuthorizedSales      Sale[]               @relation("SaleCancelAuthorizedBy")
+  createdPayments            Payment[]            @relation("PaymentCreatedBy")
+  createdPaymentTransactions PaymentTransaction[] @relation("PaymentTransactionCreatedBy")
+  createdRefunds             Refund[]             @relation("RefundCreatedBy")
+  completedRefunds           Refund[]             @relation("RefundCompletedBy")
+  createdCommerceOperations  CommerceOperation[]  @relation("CommerceOperationCreatedBy")
 
   @@unique([organizationId, id])
   @@unique([organizationId, username], map: "users_org_username_key")
@@ -452,6 +485,7 @@ model Product {
   createdBy    User?            @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
   variants     ProductVariant[]
   images       ProductImage[]
+  saleItems    SaleItem[]
 
   @@unique([organizationId, id])
   @@index([organizationId, isActive, name])
@@ -484,6 +518,7 @@ model ProductVariant {
   stockAdjustmentItems StockAdjustmentItem[]
   stockTransferItems   StockTransferItem[]
   stockLots            StockLot[]
+  saleItems            SaleItem[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, sku], map: "product_variants_org_sku_key")
@@ -570,8 +605,9 @@ model ProductImage {
 // Inventario (fase 4, existencias)
 // ---------------------------------------------------------------------------
 
-/// Tipos de movimiento. Los cuatro últimos están reservados para ventas y
-/// compras: ninguna ruta de esta fase los genera.
+/// Tipos de movimiento. `sale` y `sale_cancellation` los generan las ventas
+/// del POS; `sale_return`, `purchase_receipt` y `supplier_return` están
+/// reservados: ninguna ruta los genera.
 enum InventoryMovementType {
   initial_stock
   adjustment_in
@@ -582,6 +618,7 @@ enum InventoryMovementType {
   sale_return
   purchase_receipt
   supplier_return
+  sale_cancellation
 
   @@map("inventory_movement_type")
 }
@@ -674,19 +711,23 @@ model InventoryMovement {
   averageCostAfter Decimal?              @map("average_cost_after") @db.Decimal(14, 4)
   adjustmentId     String?               @map("adjustment_id") @db.Uuid
   transferId       String?               @map("transfer_id") @db.Uuid
+  saleId           String?               @map("sale_id") @db.Uuid
   createdById      String?               @map("created_by") @db.Uuid
   createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
 
   inventory  Inventory        @relation(fields: [organizationId, variantId, warehouseId], references: [organizationId, variantId, warehouseId], onDelete: Restrict)
   adjustment StockAdjustment? @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
   transfer   StockTransfer?   @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
+  sale       Sale?            @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict, map: "inventory_movements_org_sale_fkey")
   createdBy  User?            @relation("InventoryMovementCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
 
   @@unique([organizationId, id])
   @@unique([organizationId, variantId, warehouseId, sequence], map: "inventory_movements_kardex_key")
   @@unique([adjustmentId, variantId], map: "inventory_movements_adjustment_variant_key")
   @@unique([transferId, variantId, type], map: "inventory_movements_transfer_variant_type_key")
+  @@unique([saleId, variantId, type], map: "inventory_movements_sale_variant_type_key")
   @@index([organizationId, createdAt])
+  @@index([organizationId, saleId])
   @@map("inventory_movements")
 }
 
@@ -854,4 +895,471 @@ model InventoryOperation {
   @@unique([adjustmentId, kind], map: "inventory_operations_adjustment_kind_key")
   @@unique([transferId, kind], map: "inventory_operations_transfer_kind_key")
   @@map("inventory_operations")
+}
+
+// ---------------------------------------------------------------------------
+// Ventas, pagos y cajas (fases 5 y 6)
+// ---------------------------------------------------------------------------
+
+enum CashSessionStatus {
+  open
+  closed
+
+  @@map("cash_session_status")
+}
+
+enum CashMovementType {
+  sale
+  sale_cancellation
+  deposit
+  withdrawal
+
+  @@map("cash_movement_type")
+}
+
+enum SaleStatus {
+  completed
+  cancelled
+
+  @@map("sale_status")
+}
+
+/// `online` previsto, sin uso en esta fase.
+enum SaleOrigin {
+  pos
+  online
+
+  @@map("sale_origin")
+}
+
+enum DiscountType {
+  percent
+  amount
+
+  @@map("discount_type")
+}
+
+enum DiscountScope {
+  line
+  sale
+
+  @@map("discount_scope")
+}
+
+enum PaymentMethodCode {
+  cash
+  card
+  transfer
+
+  @@map("payment_method_code")
+}
+
+enum PaymentStatus {
+  completed
+  pending_verification
+  verified
+  rejected
+  voided
+  cancelled
+  refunded
+  refund_pending
+
+  @@map("payment_status")
+}
+
+enum PaymentTransactionType {
+  captured
+  verified
+  rejected
+  voided
+  cancelled
+  refunded
+  refund_requested
+
+  @@map("payment_transaction_type")
+}
+
+enum RefundStatus {
+  pending
+  completed
+
+  @@map("refund_status")
+}
+
+enum CommerceOperationKind {
+  sale_confirm
+  sale_cancel
+  cash_session_open
+  cash_session_close
+  cash_movement
+  payment_verify
+  payment_reject
+
+  @@map("commerce_operation_kind")
+}
+
+/// Formas de pago por organización (sembradas: Efectivo, Tarjeta, Transferencia).
+model PaymentMethod {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  organizationId String            @map("organization_id") @db.Uuid
+  code           PaymentMethodCode
+  name           String
+  isActive       Boolean           @default(true) @map("is_active")
+  sortOrder      Int               @map("sort_order") @db.SmallInt
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  payments     Payment[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code], map: "payment_methods_org_code_key")
+  @@map("payment_methods")
+}
+
+model CashRegister {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  code           String    @db.Citext
+  name           String
+  branchId       String    @map("branch_id") @db.Uuid
+  warehouseId    String    @map("warehouse_id") @db.Uuid
+  isActive       Boolean   @default(true) @map("is_active")
+  deactivatedAt  DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  createdById    String?   @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  branch       Branch        @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict, map: "cash_registers_org_branch_fkey")
+  warehouse    Warehouse     @relation(fields: [organizationId, branchId, warehouseId], references: [organizationId, branchId, id], onDelete: Restrict, map: "cash_registers_org_branch_warehouse_fkey")
+  createdBy    User?         @relation("CashRegisterCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  sessions     CashSession[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code], map: "cash_registers_org_code_key")
+  @@index([organizationId, branchId, isActive])
+  // Regla warehouse_in_use al desactivar un almacén.
+  @@index([organizationId, warehouseId])
+  @@map("cash_registers")
+}
+
+/// Turno de caja. Caja, sucursal y almacén se copian de la caja al abrir.
+model CashSession {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  organizationId String            @map("organization_id") @db.Uuid
+  cashRegisterId String            @map("cash_register_id") @db.Uuid
+  branchId       String            @map("branch_id") @db.Uuid
+  warehouseId    String            @map("warehouse_id") @db.Uuid
+  /// Quien abre; dueño único de la sesión.
+  cashierId      String            @map("cashier_id") @db.Uuid
+  status         CashSessionStatus @default(open)
+  openingFloat   Decimal           @map("opening_float") @db.Decimal(14, 2)
+  openedAt       DateTime          @default(now()) @map("opened_at") @db.Timestamptz(3)
+  closedAt       DateTime?         @map("closed_at") @db.Timestamptz(3)
+  closedById     String?           @map("closed_by") @db.Uuid
+  /// Obligatorio si cerró alguien distinto del cajero.
+  closeReason    String?           @map("close_reason")
+  expectedCash   Decimal?          @map("expected_cash") @db.Decimal(14, 2)
+  countedCash    Decimal?          @map("counted_cash") @db.Decimal(14, 2)
+  difference     Decimal?          @db.Decimal(14, 2)
+  closeNotes     String?           @map("close_notes")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  cashRegister CashRegister        @relation(fields: [organizationId, cashRegisterId], references: [organizationId, id], onDelete: Restrict)
+  warehouse    Warehouse           @relation(fields: [organizationId, branchId, warehouseId], references: [organizationId, branchId, id], onDelete: Restrict, map: "cash_sessions_org_branch_warehouse_fkey")
+  cashier      User                @relation("CashSessionCashier", fields: [organizationId, cashierId], references: [organizationId, id], onDelete: Restrict)
+  closedBy     User?               @relation("CashSessionClosedBy", fields: [organizationId, closedById], references: [organizationId, id], onDelete: Restrict)
+  movements    CashMovement[]
+  sales        Sale[]
+  operations   CommerceOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([cashRegisterId], where: raw("status = 'open'"), map: "cash_sessions_one_open_per_register_key")
+  @@unique([cashierId], where: raw("status = 'open'"), map: "cash_sessions_one_open_per_cashier_key")
+  // FK de sales: caja, sucursal, almacén y cajero de la venta son los de su sesión.
+  @@unique([organizationId, id, cashRegisterId, branchId, warehouseId, cashierId], map: "cash_sessions_sale_ref_key")
+  @@index([organizationId, status, openedAt(sort: Desc)])
+  @@index([organizationId, cashierId, openedAt(sort: Desc)])
+  @@index([organizationId, cashRegisterId, openedAt(sort: Desc)])
+  @@map("cash_sessions")
+}
+
+/// Libro del efectivo, solo inserción. Importe con signo: sale/deposit > 0,
+/// sale_cancellation/withdrawal < 0.
+model CashMovement {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  cashSessionId  String           @map("cash_session_id") @db.Uuid
+  type           CashMovementType
+  amount         Decimal          @db.Decimal(14, 2)
+  reason         String?
+  saleId         String?          @map("sale_id") @db.Uuid
+  createdById    String           @map("created_by") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  cashSession CashSession         @relation(fields: [organizationId, cashSessionId], references: [organizationId, id], onDelete: Restrict)
+  sale        Sale?               @relation(fields: [organizationId, saleId, cashSessionId], references: [organizationId, id, cashSessionId], onDelete: Restrict, map: "cash_movements_sale_session_fkey")
+  createdBy   User                @relation("CashMovementCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  operations  CommerceOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([saleId, type], map: "cash_movements_sale_type_key")
+  @@index([organizationId, cashSessionId, createdAt])
+  @@map("cash_movements")
+}
+
+/// Venta confirmada (IVA incluido). Sin rutas de borrado.
+model Sale {
+  id                     String     @id @default(uuid(7)) @db.Uuid
+  organizationId         String     @map("organization_id") @db.Uuid
+  branchId               String     @map("branch_id") @db.Uuid
+  warehouseId            String     @map("warehouse_id") @db.Uuid
+  cashRegisterId         String     @map("cash_register_id") @db.Uuid
+  cashSessionId          String     @map("cash_session_id") @db.Uuid
+  /// Quien confirmó = dueño de la sesión.
+  cashierId              String     @map("cashier_id") @db.Uuid
+  /// Sin FK: la tabla de clientes no existe; NULL = "Público en general".
+  customerId             String?    @map("customer_id") @db.Uuid
+  folio                  String
+  folioNumber            BigInt     @map("folio_number")
+  status                 SaleStatus @default(completed)
+  origin                 SaleOrigin @default(pos)
+  /// La Idempotency-Key de la confirmación.
+  operationId            String     @map("operation_id") @db.Uuid
+  clientCreatedAt        DateTime?  @map("client_created_at") @db.Timestamptz(3)
+  deviceId               String?    @map("device_id") @db.Uuid
+  lineCount              Int        @map("line_count") @db.SmallInt
+  subtotal               Decimal    @db.Decimal(14, 2)
+  discountTotal          Decimal    @map("discount_total") @db.Decimal(14, 2)
+  taxTotal               Decimal    @map("tax_total") @db.Decimal(14, 2)
+  total                  Decimal    @db.Decimal(14, 2)
+  changeAmount           Decimal    @map("change_amount") @db.Decimal(14, 2)
+  discountLimitPercent   Decimal    @map("discount_limit_percent") @db.Decimal(5, 2)
+  maxDiscountPercent     Decimal    @map("max_discount_percent") @db.Decimal(5, 2)
+  discountAuthorizedById String?    @map("discount_authorized_by") @db.Uuid
+  cancelledAt            DateTime?  @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById          String?    @map("cancelled_by") @db.Uuid
+  cancelAuthorizedById   String?    @map("cancel_authorized_by") @db.Uuid
+  cancelReason           String?    @map("cancel_reason")
+  createdAt              DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  cashSession          CashSession         @relation(fields: [organizationId, cashSessionId, cashRegisterId, branchId, warehouseId, cashierId], references: [organizationId, id, cashRegisterId, branchId, warehouseId, cashierId], onDelete: Restrict, map: "sales_session_fkey")
+  discountAuthorizedBy User?               @relation("SaleDiscountAuthorizedBy", fields: [organizationId, discountAuthorizedById], references: [organizationId, id], onDelete: Restrict)
+  cancelledBy          User?               @relation("SaleCancelledBy", fields: [organizationId, cancelledById], references: [organizationId, id], onDelete: Restrict)
+  cancelAuthorizedBy   User?               @relation("SaleCancelAuthorizedBy", fields: [organizationId, cancelAuthorizedById], references: [organizationId, id], onDelete: Restrict)
+  items                SaleItem[]
+  discounts            SaleDiscount[]
+  taxDetails           SaleTaxDetail[]
+  payments             Payment[]
+  cashMovements        CashMovement[]
+  inventoryMovements   InventoryMovement[]
+  operations           CommerceOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, folio], map: "sales_org_folio_key")
+  @@unique([organizationId, branchId, folioNumber], map: "sales_org_branch_folio_number_key")
+  @@unique([organizationId, operationId], map: "sales_org_operation_key")
+  // FK de cash_movements: el movimiento de una venta es de la sesión de la venta.
+  @@unique([organizationId, id, cashSessionId], map: "sales_session_ref_key")
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, cashSessionId])
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@index([organizationId, cashierId, createdAt(sort: Desc)])
+  @@map("sales")
+}
+
+/// Partida de venta, inmutable (fotografía del producto al confirmar).
+model SaleItem {
+  id                   String     @id @default(uuid(7)) @db.Uuid
+  organizationId       String     @map("organization_id") @db.Uuid
+  saleId               String     @map("sale_id") @db.Uuid
+  lineNumber           Int        @map("line_number") @db.SmallInt
+  variantId            String     @map("variant_id") @db.Uuid
+  productId            String     @map("product_id") @db.Uuid
+  sku                  String
+  productName          String     @map("product_name")
+  variantName          String     @map("variant_name")
+  unitCode             String     @map("unit_code")
+  unitSymbol           String     @map("unit_symbol")
+  unitPrecision        Int        @map("unit_precision") @db.SmallInt
+  quantity             Decimal    @db.Decimal(13, 3)
+  /// Precio con IVA vigente al confirmar.
+  unitPrice            Decimal    @map("unit_price") @db.Decimal(14, 2)
+  taxProfile           TaxProfile @map("tax_profile")
+  taxRate              Decimal    @map("tax_rate") @db.Decimal(5, 4)
+  grossAmount          Decimal    @map("gross_amount") @db.Decimal(14, 2)
+  lineDiscountAmount   Decimal    @default(0) @map("line_discount_amount") @db.Decimal(14, 2)
+  globalDiscountAmount Decimal    @default(0) @map("global_discount_amount") @db.Decimal(14, 2)
+  totalAmount          Decimal    @map("total_amount") @db.Decimal(14, 2)
+  baseAmount           Decimal    @map("base_amount") @db.Decimal(14, 2)
+  taxAmount            Decimal    @map("tax_amount") @db.Decimal(14, 2)
+  /// Costo de la salida (promedio vigente; NULL sin promedio).
+  unitCost             Decimal?   @map("unit_cost") @db.Decimal(14, 4)
+  createdAt            DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sale      Sale           @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict)
+  variant   ProductVariant @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict, map: "sale_items_org_variant_fkey")
+  product   Product        @relation(fields: [organizationId, productId], references: [organizationId, id], onDelete: Restrict)
+  discounts SaleDiscount[]
+
+  @@unique([organizationId, id])
+  @@unique([saleId, lineNumber])
+  @@unique([saleId, variantId], map: "sale_items_sale_variant_key")
+  @@index([organizationId, variantId])
+  @@map("sale_items")
+}
+
+/// Descuentos pedidos: por partida (scope line) o global (scope sale).
+model SaleDiscount {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  saleId         String        @map("sale_id") @db.Uuid
+  scope          DiscountScope
+  saleItemId     String?       @map("sale_item_id") @db.Uuid
+  type           DiscountType
+  /// Porcentaje con 2 decimales o monto.
+  value          Decimal       @db.Decimal(14, 2)
+  /// Monto resultante (el global completo, antes de prorratear).
+  amount         Decimal       @db.Decimal(14, 2)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sale     Sale      @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict)
+  saleItem SaleItem? @relation(fields: [organizationId, saleItemId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([saleItemId])
+  @@unique([saleId], where: raw("scope = 'sale'"), map: "sale_discounts_one_global_key")
+  @@map("sale_discounts")
+}
+
+/// Desglose de impuestos: un renglón por perfil presente en las partidas.
+model SaleTaxDetail {
+  id             String     @id @default(uuid(7)) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  saleId         String     @map("sale_id") @db.Uuid
+  taxProfile     TaxProfile @map("tax_profile")
+  taxRate        Decimal    @map("tax_rate") @db.Decimal(5, 4)
+  baseAmount     Decimal    @map("base_amount") @db.Decimal(14, 2)
+  taxAmount      Decimal    @map("tax_amount") @db.Decimal(14, 2)
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sale Sale @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([saleId, taxProfile])
+  @@map("sale_tax_details")
+}
+
+model Payment {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  saleId          String            @map("sale_id") @db.Uuid
+  lineNumber      Int               @map("line_number") @db.SmallInt
+  methodCode      PaymentMethodCode @map("method_code")
+  /// Monto aplicado a la venta (> 0).
+  amount          Decimal           @db.Decimal(14, 2)
+  /// Lo que entregó el cliente (= amount salvo efectivo).
+  tendered        Decimal           @db.Decimal(14, 2)
+  changeAmount    Decimal           @default(0) @map("change_amount") @db.Decimal(14, 2)
+  /// Tarjeta y transferencia.
+  reference       String?
+  status          PaymentStatus
+  statusChangedAt DateTime          @map("status_changed_at") @db.Timestamptz(3)
+  createdById     String            @map("created_by") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sale         Sale                 @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict)
+  method       PaymentMethod        @relation(fields: [organizationId, methodCode], references: [organizationId, code], onDelete: Restrict, map: "payments_org_method_fkey")
+  createdBy    User                 @relation("PaymentCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  transactions PaymentTransaction[]
+  refunds      Refund[]
+  operations   CommerceOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([saleId, lineNumber])
+  @@unique([saleId], where: raw("method_code = 'cash'"), map: "payments_one_cash_key")
+  // FK de refunds.
+  @@unique([organizationId, id, saleId], map: "payments_sale_ref_key")
+  @@index([organizationId, status, methodCode, createdAt(sort: Desc)])
+  @@index([organizationId, saleId])
+  @@map("payments")
+}
+
+/// Eventos de un pago, solo inserción.
+model PaymentTransaction {
+  id             String                 @id @default(uuid(7)) @db.Uuid
+  organizationId String                 @map("organization_id") @db.Uuid
+  paymentId      String                 @map("payment_id") @db.Uuid
+  type           PaymentTransactionType
+  statusAfter    PaymentStatus          @map("status_after")
+  amount         Decimal                @db.Decimal(14, 2)
+  reason         String?
+  createdById    String                 @map("created_by") @db.Uuid
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  payment   Payment @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict)
+  createdBy User    @relation("PaymentTransactionCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, paymentId, createdAt])
+  @@map("payment_transactions")
+}
+
+/// Reembolsos. En esta fase solo la cancelación escribe aquí.
+model Refund {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  organizationId String            @map("organization_id") @db.Uuid
+  saleId         String            @map("sale_id") @db.Uuid
+  paymentId      String            @map("payment_id") @db.Uuid
+  methodCode     PaymentMethodCode @map("method_code")
+  amount         Decimal           @db.Decimal(14, 2)
+  status         RefundStatus
+  reason         String
+  createdById    String            @map("created_by") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt    DateTime?         @map("completed_at") @db.Timestamptz(3)
+  completedById  String?           @map("completed_by") @db.Uuid
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  payment     Payment @relation(fields: [organizationId, paymentId, saleId], references: [organizationId, id, saleId], onDelete: Restrict, map: "refunds_payment_sale_fkey")
+  createdBy   User    @relation("RefundCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  completedBy User?   @relation("RefundCompletedBy", fields: [organizationId, completedById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@map("refunds")
+}
+
+/// Claves de idempotencia (Idempotency-Key) de los comandos de ventas, caja y
+/// pagos. Solo inserción; no caducan en esta fase.
+model CommerceOperation {
+  organizationId String                @map("organization_id") @db.Uuid
+  operationId    String                @map("operation_id") @db.Uuid
+  kind           CommerceOperationKind
+  saleId         String?               @map("sale_id") @db.Uuid
+  cashSessionId  String?               @map("cash_session_id") @db.Uuid
+  cashMovementId String?               @map("cash_movement_id") @db.Uuid
+  paymentId      String?               @map("payment_id") @db.Uuid
+  /// SHA-256 (hex) del payload canónico.
+  requestHash    String                @map("request_hash")
+  createdById    String                @map("created_by") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  sale         Sale?         @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict)
+  cashSession  CashSession?  @relation(fields: [organizationId, cashSessionId], references: [organizationId, id], onDelete: Restrict)
+  cashMovement CashMovement? @relation(fields: [organizationId, cashMovementId], references: [organizationId, id], onDelete: Restrict)
+  payment      Payment?      @relation(fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict)
+  createdBy    User          @relation("CommerceOperationCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@id([organizationId, operationId], map: "commerce_operations_pkey")
+  @@unique([saleId, kind], map: "commerce_operations_sale_kind_key")
+  @@unique([cashSessionId, kind], map: "commerce_operations_session_kind_key")
+  @@unique([cashMovementId], map: "commerce_operations_cash_movement_key")
+  @@unique([paymentId], map: "commerce_operations_payment_key")
+  @@map("commerce_operations")
 }

@@ -24,7 +24,7 @@ export type QueryClient = Pick<Tx, '$queryRaw'>;
  * código de barras (prefijo, sin mayúsculas). `%`, `_` y `\` se buscan como
  * texto (`escapeLike`; `\` es el escape por defecto de `LIKE`).
  */
-function searchFilter(term: string): Prisma.Sql {
+export function searchFilter(term: string): Prisma.Sql {
   const name = `%${escapeLike(normalizeSearchText(term))}%`;
   const prefix = `${escapeLike(term)}%`;
   return Prisma.sql`(
@@ -82,6 +82,7 @@ export interface StockFilter {
   search?: string;
   belowMinimum?: boolean;
   nonZero?: boolean;
+  negative?: boolean;
   page: number;
   pageSize: number;
 }
@@ -100,8 +101,8 @@ interface StockSqlRow extends VariantColumns {
 }
 
 /**
- * Existencias (filas de `inventories`) con filtros. `belowMinimum` y
- * `nonZero` solo filtran con `true`. Orden `p.name, v.name, w.code, i.id`.
+ * Existencias (filas de `inventories`) con filtros. `belowMinimum`,
+ * `nonZero` y `negative` solo filtran con `true`. Orden `p.name, v.name, w.code, i.id`.
  */
 export async function listStock(
   client: QueryClient,
@@ -123,6 +124,9 @@ export async function listStock(
   }
   if (filter.nonZero === true) {
     conditions.push(Prisma.sql`i.on_hand <> 0`);
+  }
+  if (filter.negative === true) {
+    conditions.push(Prisma.sql`i.on_hand < 0`);
   }
   const from = Prisma.sql`
     FROM inventories i

@@ -6,7 +6,11 @@ import {
   type ExecutionContext,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ANY_AUTHENTICATED, REQUIRED_PERMISSIONS } from './decorators.js';
+import {
+  ANY_AUTHENTICATED,
+  REQUIRED_ANY_PERMISSIONS,
+  REQUIRED_PERMISSIONS,
+} from './decorators.js';
 import type { Permission } from './permissions.js';
 import {
   isPublicRoute,
@@ -21,9 +25,10 @@ function permissionDenied(): ForbiddenException {
 }
 
 /**
- * Deniega por defecto: pasa con `@Public()`, con `@AnyAuthenticated()` o si
- * el usuario tiene todos los permisos de `@RequirePermissions(...)`. Una ruta
- * sin declaración responde 403 (y la app ni arranca, ver AuthzModule).
+ * Deniega por defecto: pasa con `@Public()`, con `@AnyAuthenticated()`, si
+ * el usuario tiene todos los permisos de `@RequirePermissions(...)` o alguno
+ * de `@RequireAnyPermission(...)`. Una ruta sin declaración responde 403 (y
+ * la app ni arranca, ver AuthzModule).
  */
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -44,11 +49,22 @@ export class PermissionsGuard implements CanActivate {
       REQUIRED_PERMISSIONS,
       context,
     );
-    if (!required) {
+    if (required) {
+      if (!required.every((permission) => user.permissions.has(permission))) {
+        throw permissionDenied();
+      }
+      return true;
+    }
+    const anyOf = routeMetadata<Permission[]>(
+      this.reflector,
+      REQUIRED_ANY_PERMISSIONS,
+      context,
+    );
+    if (!anyOf) {
       this.logger.error('ruta sin declaración de permisos');
       throw permissionDenied();
     }
-    if (!required.every((permission) => user.permissions.has(permission))) {
+    if (!anyOf.some((permission) => user.permissions.has(permission))) {
       throw permissionDenied();
     }
     return true;

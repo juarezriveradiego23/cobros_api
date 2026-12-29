@@ -30,7 +30,9 @@ export interface PriceBreakdown {
  * `base = price / (1 + tasa)` redondeada a 2 decimales (mitad hacia arriba) e
  * `IVA = price - base`, así `base + IVA = price` siempre.
  *
- * Precondición: `price` ya validado (> 0, a lo sumo 2 decimales).
+ * Precondición: `price` ya validado (≥ 0, a lo sumo 2 decimales). El
+ * catálogo solo pasa precios > 0; el cálculo de la venta también pasa el
+ * importe 0 de una partida con descuento del 100 % (base 0, IVA 0).
  */
 export function computeBreakdown(
   price: Decimal,

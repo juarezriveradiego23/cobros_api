@@ -9,6 +9,7 @@ import {
   seedQaUsers,
 } from '../src/database/seed/qa-users.js';
 import { DEMO_B_INVENTORY } from '../src/database/seed/inventory-seed.js';
+import { DEMO_B_POS } from '../src/database/seed/pos-seed.js';
 import {
   DEMO_ORGANIZATION,
   EXTRA_ORGANIZATION,
@@ -28,16 +29,19 @@ const PINS: QaPins = {
   seedAdmin: TEST_ADMIN_PIN,
   admin: '482916',
   cashier: '593027',
+  manager: '715283',
   warehouse: '604138',
 };
 
 const PIN_OF = {
   'qa-admin': PINS.admin,
   'qa-cajero': PINS.cashier,
+  'qa-gerente': PINS.manager,
   'qa-almacen': PINS.warehouse,
 } as const;
 
-// RF-33 y N1: usuarios QA de demo-b, idempotentes y sin tocar demo.
+// RF-33, N1 y RF-66: usuarios QA de demo-b (con qa-gerente), idempotentes y
+// sin tocar demo.
 describe('Usuarios QA de demo-b (e2e)', () => {
   let app: INestApplication<App>;
   let server: App;
@@ -104,6 +108,7 @@ describe('Usuarios QA de demo-b (e2e)', () => {
       'qa-admin',
       'qa-almacen',
       'qa-cajero',
+      'qa-gerente',
     ]);
     expect(first.every((u) => !u.mustChangePin && u.status === 'active')).toBe(
       true,
@@ -114,13 +119,15 @@ describe('Usuarios QA de demo-b (e2e)', () => {
       'unchanged',
       'unchanged',
       'unchanged',
+      'unchanged',
     ]);
     expect(summary.catalog.created).toBe(0);
+    expect(summary.pos).toMatchObject({ created: [], updated: [] });
     expect(await qaRows()).toEqual(first);
     expect(await demoState()).toEqual(demoBefore);
   });
 
-  it('los tres entran con su PIN y tienen el rol de su puesto', async () => {
+  it('los cuatro entran con su PIN y tienen el rol de su puesto', async () => {
     await run();
     for (const spec of QA_USERS) {
       const session = await loginNative(server, {
@@ -167,6 +174,7 @@ describe('Usuarios QA de demo-b (e2e)', () => {
     ).toEqual({
       'qa-admin': 'unchanged',
       'qa-cajero': 'reset',
+      'qa-gerente': 'unchanged',
       'qa-almacen': 'reset',
     });
     const cashier = await prisma.user.findUniqueOrThrow({
@@ -247,6 +255,66 @@ describe('Usuarios QA de demo-b (e2e)', () => {
     });
     expect(await inventoryState(organizationId)).toEqual(before);
     await expectReconciled(prisma, organizationId);
+  });
+
+  it('ejemplo del POS en demo-b: negativos, caja-1, formas de pago y ticket; la segunda corrida no cambia nada (criterio 27)', async () => {
+    await run();
+    const org = await prisma.organization.findUniqueOrThrow({
+      where: { code: EXTRA_ORGANIZATION.code },
+    });
+    expect(org).toMatchObject({
+      allowNegativeStock: true,
+      tradeName: DEMO_B_POS.tradeName,
+      ticketFooter: DEMO_B_POS.ticketFooter,
+      ticketUpdatedAt: null,
+    });
+    const where = { organizationId: org.id };
+    const state = async () => ({
+      organization: await prisma.organization.findUniqueOrThrow({
+        where: { id: org.id },
+      }),
+      branches: await prisma.branch.findMany({ where, orderBy: { id: 'asc' } }),
+      methods: await prisma.paymentMethod.findMany({
+        where,
+        orderBy: { sortOrder: 'asc' },
+      }),
+      registers: await prisma.cashRegister.findMany({
+        where,
+        orderBy: { id: 'asc' },
+      }),
+    });
+    const before = await state();
+    expect(before.methods.map((m) => [m.code, m.name, m.isActive])).toEqual([
+      ['cash', 'Efectivo', true],
+      ['card', 'Tarjeta', true],
+      ['transfer', 'Transferencia', true],
+    ]);
+    const matriz = before.branches.find((b) => b.code === 'matriz')!;
+    expect([matriz.address, matriz.phone]).toEqual([
+      DEMO_B_POS.address,
+      DEMO_B_POS.phone,
+    ]);
+    const principal = await prisma.warehouse.findUniqueOrThrow({
+      where: {
+        organizationId_code: { organizationId: org.id, code: 'principal' },
+      },
+    });
+    expect(
+      before.registers.map((r) => [r.code, r.name, r.branchId, r.warehouseId]),
+    ).toEqual([['caja-1', 'Caja 1', matriz.id, principal.id]]);
+
+    const summary = await run();
+    expect(summary.pos).toEqual({
+      created: [],
+      existing: [
+        'existencias negativas permitidas',
+        'caja caja-1',
+        'datos del ticket',
+      ],
+      updated: [],
+    });
+    expect(summary.organization.existing).toContain('formas de pago');
+    expect(await state()).toEqual(before);
   });
 
   it('seed() con extraOrganization y después seedQaUsers sobre demo-b: un solo ajuste de existencia inicial', async () => {

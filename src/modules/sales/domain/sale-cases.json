@@ -1,0 +1,614 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "A",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "116.00",
+          "quantity": "2",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "10"
+          }
+        },
+        {
+          "unitPrice": "25.50",
+          "quantity": "1.250",
+          "taxProfile": "IVA_0"
+        },
+        {
+          "unitPrice": "10.00",
+          "quantity": "3",
+          "taxProfile": "IVA_8",
+          "discount": {
+            "type": "amount",
+            "value": "5.00"
+          }
+        }
+      ],
+      "globalDiscount": {
+        "type": "percent",
+        "value": "5"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "232.00",
+            "lineDiscount": "23.20",
+            "net": "208.80",
+            "globalShare": "10.44",
+            "total": "198.36",
+            "base": "171.00",
+            "tax": "27.36"
+          },
+          {
+            "gross": "31.88",
+            "lineDiscount": "0.00",
+            "net": "31.88",
+            "globalShare": "1.59",
+            "total": "30.29",
+            "base": "30.29",
+            "tax": "0.00"
+          },
+          {
+            "gross": "30.00",
+            "lineDiscount": "5.00",
+            "net": "25.00",
+            "globalShare": "1.25",
+            "total": "23.75",
+            "base": "21.99",
+            "tax": "1.76"
+          }
+        ],
+        "subtotal": "293.88",
+        "globalDiscount": "13.28",
+        "discountTotal": "41.48",
+        "taxTotal": "29.12",
+        "total": "252.40",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "171.00",
+            "tax": "27.36"
+          },
+          {
+            "taxProfile": "IVA_8",
+            "base": "21.99",
+            "tax": "1.76"
+          },
+          {
+            "taxProfile": "IVA_0",
+            "base": "30.29",
+            "tax": "0.00"
+          }
+        ],
+        "maxDiscountPercent": "20.83",
+        "requiresAuthorization": true
+      }
+    },
+    {
+      "name": "B",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "99.90",
+          "quantity": "1",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "globalDiscount": {
+        "type": "percent",
+        "value": "10"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "99.90",
+            "lineDiscount": "0.00",
+            "net": "99.90",
+            "globalShare": "9.99",
+            "total": "89.91",
+            "base": "77.51",
+            "tax": "12.40"
+          }
+        ],
+        "subtotal": "99.90",
+        "globalDiscount": "9.99",
+        "discountTotal": "9.99",
+        "taxTotal": "12.40",
+        "total": "89.91",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "77.51",
+            "tax": "12.40"
+          }
+        ],
+        "maxDiscountPercent": "10.00",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "C",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "100.00",
+          "quantity": "1",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "5"
+          }
+        }
+      ],
+      "globalDiscount": {
+        "type": "percent",
+        "value": "5"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "100.00",
+            "lineDiscount": "5.00",
+            "net": "95.00",
+            "globalShare": "4.75",
+            "total": "90.25",
+            "base": "77.80",
+            "tax": "12.45"
+          }
+        ],
+        "subtotal": "100.00",
+        "globalDiscount": "4.75",
+        "discountTotal": "9.75",
+        "taxTotal": "12.45",
+        "total": "90.25",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "77.80",
+            "tax": "12.45"
+          }
+        ],
+        "maxDiscountPercent": "9.75",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "D",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "100.00",
+          "quantity": "1",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "10"
+          }
+        }
+      ],
+      "globalDiscount": {
+        "type": "percent",
+        "value": "1"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "100.00",
+            "lineDiscount": "10.00",
+            "net": "90.00",
+            "globalShare": "0.90",
+            "total": "89.10",
+            "base": "76.81",
+            "tax": "12.29"
+          }
+        ],
+        "subtotal": "100.00",
+        "globalDiscount": "0.90",
+        "discountTotal": "10.90",
+        "taxTotal": "12.29",
+        "total": "89.10",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "76.81",
+            "tax": "12.29"
+          }
+        ],
+        "maxDiscountPercent": "10.90",
+        "requiresAuthorization": true
+      }
+    },
+    {
+      "name": "E",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "0.05",
+          "quantity": "1",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "10"
+          }
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "0.05",
+            "lineDiscount": "0.01",
+            "net": "0.04",
+            "globalShare": "0.00",
+            "total": "0.04",
+            "base": "0.03",
+            "tax": "0.01"
+          }
+        ],
+        "subtotal": "0.05",
+        "globalDiscount": "0.00",
+        "discountTotal": "0.01",
+        "taxTotal": "0.01",
+        "total": "0.04",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "0.03",
+            "tax": "0.01"
+          }
+        ],
+        "maxDiscountPercent": "20.00",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "F",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "10.00",
+          "quantity": "1",
+          "taxProfile": "IVA_16"
+        },
+        {
+          "unitPrice": "10.00",
+          "quantity": "1",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "globalDiscount": {
+        "type": "amount",
+        "value": "0.01"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "10.00",
+            "lineDiscount": "0.00",
+            "net": "10.00",
+            "globalShare": "0.01",
+            "total": "9.99",
+            "base": "8.61",
+            "tax": "1.38"
+          },
+          {
+            "gross": "10.00",
+            "lineDiscount": "0.00",
+            "net": "10.00",
+            "globalShare": "0.00",
+            "total": "10.00",
+            "base": "8.62",
+            "tax": "1.38"
+          }
+        ],
+        "subtotal": "20.00",
+        "globalDiscount": "0.01",
+        "discountTotal": "0.01",
+        "taxTotal": "2.76",
+        "total": "19.99",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "17.23",
+            "tax": "2.76"
+          }
+        ],
+        "maxDiscountPercent": "0.10",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "G",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "50.00",
+          "quantity": "1",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "100"
+          }
+        },
+        {
+          "unitPrice": "20.00",
+          "quantity": "1",
+          "taxProfile": "IVA_0"
+        }
+      ],
+      "globalDiscount": {
+        "type": "amount",
+        "value": "2.00"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "50.00",
+            "lineDiscount": "50.00",
+            "net": "0.00",
+            "globalShare": "0.00",
+            "total": "0.00",
+            "base": "0.00",
+            "tax": "0.00"
+          },
+          {
+            "gross": "20.00",
+            "lineDiscount": "0.00",
+            "net": "20.00",
+            "globalShare": "2.00",
+            "total": "18.00",
+            "base": "18.00",
+            "tax": "0.00"
+          }
+        ],
+        "subtotal": "70.00",
+        "globalDiscount": "2.00",
+        "discountTotal": "52.00",
+        "taxTotal": "0.00",
+        "total": "18.00",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "0.00",
+            "tax": "0.00"
+          },
+          {
+            "taxProfile": "IVA_0",
+            "base": "18.00",
+            "tax": "0.00"
+          }
+        ],
+        "maxDiscountPercent": "100.00",
+        "requiresAuthorization": true
+      }
+    },
+    {
+      "name": "H",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "25.50",
+          "quantity": "1.255",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "32.00",
+            "lineDiscount": "0.00",
+            "net": "32.00",
+            "globalShare": "0.00",
+            "total": "32.00",
+            "base": "27.59",
+            "tax": "4.41"
+          }
+        ],
+        "subtotal": "32.00",
+        "globalDiscount": "0.00",
+        "discountTotal": "0.00",
+        "taxTotal": "4.41",
+        "total": "32.00",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "27.59",
+            "tax": "4.41"
+          }
+        ],
+        "maxDiscountPercent": "0.00",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "I",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "10.04",
+          "quantity": "1",
+          "taxProfile": "IVA_16"
+        },
+        {
+          "unitPrice": "10.11",
+          "quantity": "1",
+          "taxProfile": "IVA_16"
+        }
+      ],
+      "globalDiscount": {
+        "type": "percent",
+        "value": "10"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "10.04",
+            "lineDiscount": "0.00",
+            "net": "10.04",
+            "globalShare": "1.01",
+            "total": "9.03",
+            "base": "7.78",
+            "tax": "1.25"
+          },
+          {
+            "gross": "10.11",
+            "lineDiscount": "0.00",
+            "net": "10.11",
+            "globalShare": "1.01",
+            "total": "9.10",
+            "base": "7.84",
+            "tax": "1.26"
+          }
+        ],
+        "subtotal": "20.15",
+        "globalDiscount": "2.02",
+        "discountTotal": "2.02",
+        "taxTotal": "2.51",
+        "total": "18.13",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "15.62",
+            "tax": "2.51"
+          }
+        ],
+        "maxDiscountPercent": "10.06",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "J",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "0.11",
+          "quantity": "1",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "5"
+          }
+        }
+      ],
+      "globalDiscount": {
+        "type": "percent",
+        "value": "5"
+      },
+      "expected": {
+        "lines": [
+          {
+            "gross": "0.11",
+            "lineDiscount": "0.01",
+            "net": "0.10",
+            "globalShare": "0.01",
+            "total": "0.09",
+            "base": "0.08",
+            "tax": "0.01"
+          }
+        ],
+        "subtotal": "0.11",
+        "globalDiscount": "0.01",
+        "discountTotal": "0.02",
+        "taxTotal": "0.01",
+        "total": "0.09",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "0.08",
+            "tax": "0.01"
+          }
+        ],
+        "maxDiscountPercent": "18.18",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "K",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "0.04",
+          "quantity": "1",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "percent",
+            "value": "11"
+          }
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "0.04",
+            "lineDiscount": "0.00",
+            "net": "0.04",
+            "globalShare": "0.00",
+            "total": "0.04",
+            "base": "0.03",
+            "tax": "0.01"
+          }
+        ],
+        "subtotal": "0.04",
+        "globalDiscount": "0.00",
+        "discountTotal": "0.00",
+        "taxTotal": "0.01",
+        "total": "0.04",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "0.03",
+            "tax": "0.01"
+          }
+        ],
+        "maxDiscountPercent": "0.00",
+        "requiresAuthorization": false
+      }
+    },
+    {
+      "name": "L",
+      "limitPercent": "10.00",
+      "lines": [
+        {
+          "unitPrice": "99.95",
+          "quantity": "1",
+          "taxProfile": "IVA_16",
+          "discount": {
+            "type": "amount",
+            "value": "10.00"
+          }
+        }
+      ],
+      "expected": {
+        "lines": [
+          {
+            "gross": "99.95",
+            "lineDiscount": "10.00",
+            "net": "89.95",
+            "globalShare": "0.00",
+            "total": "89.95",
+            "base": "77.54",
+            "tax": "12.41"
+          }
+        ],
+        "subtotal": "99.95",
+        "globalDiscount": "0.00",
+        "discountTotal": "10.00",
+        "taxTotal": "12.41",
+        "total": "89.95",
+        "taxDetails": [
+          {
+            "taxProfile": "IVA_16",
+            "base": "77.54",
+            "tax": "12.41"
+          }
+        ],
+        "maxDiscountPercent": "10.01",
+        "requiresAuthorization": true
+      }
+    }
+  ]
+}

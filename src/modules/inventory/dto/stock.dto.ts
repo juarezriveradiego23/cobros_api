@@ -74,7 +74,7 @@ export class PageQuery {
 }
 
 /** Booleano de query: solo `"true"` y `"false"` (con `@Type(() => Boolean)`, `"false"` sería `true`). */
-const queryBoolean = ({ value }: { value: unknown }) =>
+export const queryBoolean = ({ value }: { value: unknown }) =>
   value === 'true' ? true : value === 'false' ? false : value;
 
 /** Lista de query separada por comas → arreglo (`"a,b"` → `["a", "b"]`). */
@@ -87,7 +87,7 @@ const commaList = ({ value }: { value: unknown }) =>
     : value;
 
 /** Búsqueda por nombre (sin acentos), SKU o código (prefijo), como `GET /products`. */
-const SearchField = () =>
+export const SearchField = () =>
   applyDecorators(
     ApiPropertyOptional({
       description: 'Nombre (sin acentos), SKU o código (prefijo)',
@@ -121,6 +121,11 @@ export class StockQuery extends PageQuery {
   @Transform(queryBoolean)
   @IsBoolean({ message: 'nonZero debe ser true o false' })
   nonZero?: boolean;
+  @ApiPropertyOptional({ description: 'true: solo existencia negativa' })
+  @IsOptional()
+  @Transform(queryBoolean)
+  @IsBoolean({ message: 'negative debe ser true o false' })
+  negative?: boolean;
 }
 
 /** `GET /inventory/warehouses/:warehouseId/variants` (buscador de los documentos). */
@@ -145,6 +150,7 @@ export const MOVEMENT_TYPES = [
   'sale_return',
   'purchase_receipt',
   'supplier_return',
+  'sale_cancellation',
 ] as const satisfies readonly MovementType[];
 
 /** Kardex de una variante en un almacén. */

@@ -21,6 +21,13 @@ import {
   type InventorySeedSummary,
   seedInventorySample,
 } from './inventory-seed.js';
+import {
+  DEMO_B_POS,
+  DEMO_POS,
+  type PosSeedSummary,
+  seedPaymentMethods,
+  seedPosSample,
+} from './pos-seed.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -53,6 +60,8 @@ export interface OrganizationSeedSummary {
   catalog?: CatalogSeedSummary;
   /** Existencias de ejemplo (por movimientos), en las mismas organizaciones que `catalog`. */
   inventory?: InventorySeedSummary;
+  /** Ejemplo del POS (caja, ticket, negativos), en las mismas organizaciones. */
+  pos?: PosSeedSummary;
 }
 
 export interface SeedSummary {
@@ -80,13 +89,20 @@ const hasher = new PinHasher();
 export async function seedPermissions(
   tx: Tx,
 ): Promise<SeedSummary['permissions']> {
-  const existing = new Set(
-    (await tx.permission.findMany({ select: { code: true } })).map(
-      (p) => p.code,
-    ),
+  const existing = new Map(
+    (
+      await tx.permission.findMany({
+        select: { code: true, description: true },
+      })
+    ).map((p) => [p.code, p.description]),
   );
   for (const code of ALL_PERMISSIONS) {
     const description = PERMISSION_DESCRIPTIONS[code];
+    // Solo escribe si falta o cambió la descripción: así la segunda corrida
+    // no mueve updated_at (criterio 27).
+    if (existing.get(code) === description) {
+      continue;
+    }
     await tx.permission.upsert({
       where: { code },
       create: { code, description },
@@ -98,9 +114,10 @@ export async function seedPermissions(
 }
 
 /**
- * Pasos 2 a 7 para una organización: la organización, la sucursal `matriz`,
+ * Pasos 2 a 8 para una organización: la organización, la sucursal `matriz`,
  * el almacén `principal` (por defecto), los roles de sistema con sus permisos
- * exactamente como ROLE_MATRIX, el usuario `admin` y las unidades de medida. El admin solo se crea si
+ * exactamente como ROLE_MATRIX, el usuario `admin`, las unidades de medida y
+ * las formas de pago. El admin solo se crea si
  * no existe; si existe, no se toca su PIN, estado ni bloqueo y solo se asegura
  * que tenga el rol `admin`. Los permisos deben existir (seedPermissions).
  */
@@ -258,6 +275,9 @@ export async function seedOrganization(
   // 7. Unidades de medida (no pisa las que el usuario editó).
   track('unidades', await seedUnits(tx, organizationId));
 
+  // 8. Formas de pago (no toca las que existen).
+  track('formas de pago', (await seedPaymentMethods(tx, organizationId)) === 0);
+
   return { code: options.code, organizationId, created, existing, updated };
 }
 
@@ -286,6 +306,7 @@ export async function seed(
         demo.organizationId,
         DEMO_INVENTORY,
       );
+      demo.pos = await seedPosSample(tx, demo.organizationId, DEMO_POS);
       const organizations = [demo];
       if (options.extraOrganization) {
         const extra = await seedOrganization(tx, {
@@ -302,6 +323,7 @@ export async function seed(
           extra.organizationId,
           DEMO_B_INVENTORY,
         );
+        extra.pos = await seedPosSample(tx, extra.organizationId, DEMO_B_POS);
         organizations.push(extra);
       }
       return { permissions, organizations };

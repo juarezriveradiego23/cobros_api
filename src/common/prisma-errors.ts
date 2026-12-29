@@ -32,6 +32,10 @@ export const CONCURRENT_UPDATE_MESSAGE =
 export const STOCK_CONCURRENT_UPDATE_MESSAGE =
   'Otra operación modificó las existencias al mismo tiempo; vuelve a intentarlo';
 
+/** Mensaje de `concurrent_update` de ventas, caja y pagos (CONFLICTS de ventas y CommerceTx). */
+export const SALES_CONCURRENT_UPDATE_MESSAGE =
+  'Otra operación modificó la venta o la caja al mismo tiempo; vuelve a intentarlo';
+
 const STOCK_CONCURRENT_UPDATE: [number, string, string] = [
   409,
   'concurrent_update',
@@ -51,6 +55,18 @@ const REPEATED_VARIANTS: [number, string, string] = [
   400,
   'validation_failed',
   'Hay variantes repetidas en las partidas',
+];
+
+const SALES_CONCURRENT_UPDATE: [number, string, string] = [
+  409,
+  'concurrent_update',
+  SALES_CONCURRENT_UPDATE_MESSAGE,
+];
+
+const IDEMPOTENCY_KEY_REUSED: [number, string, string] = [
+  409,
+  'idempotency_key_reused',
+  'Esa clave de idempotencia ya se usó en otra operación',
 ];
 
 const CONFLICTS: Record<
@@ -153,11 +169,7 @@ const CONFLICTS: Record<
     'invalid_branch',
     'La sucursal no existe',
   ],
-  inventory_operations_pkey: [
-    409,
-    'idempotency_key_reused',
-    'Esa clave de idempotencia ya se usó en otra operación',
-  ],
+  inventory_operations_pkey: IDEMPOTENCY_KEY_REUSED,
   inventory_operations_adjustment_kind_key: STOCK_CONCURRENT_UPDATE,
   inventory_operations_transfer_kind_key: STOCK_CONCURRENT_UPDATE,
   inventories_org_variant_warehouse_key: STOCK_CONCURRENT_UPDATE,
@@ -175,6 +187,52 @@ const CONFLICTS: Record<
   inventories_org_variant_fkey: INVALID_VARIANT,
   stock_adjustment_items_org_variant_fkey: INVALID_VARIANT,
   stock_transfer_items_org_variant_fkey: INVALID_VARIANT,
+  // Ventas, pagos y cajas (design §11.1).
+  cash_registers_org_code_key: [
+    409,
+    'cash_register_code_taken',
+    'Ya existe una caja con ese código',
+  ],
+  cash_sessions_one_open_per_register_key: [
+    409,
+    'cash_register_busy',
+    'La caja ya tiene una sesión abierta',
+  ],
+  cash_sessions_one_open_per_cashier_key: [
+    409,
+    'cash_session_already_open',
+    'Ya tienes una sesión de caja abierta',
+  ],
+  commerce_operations_pkey: IDEMPOTENCY_KEY_REUSED,
+  sales_org_operation_key: IDEMPOTENCY_KEY_REUSED,
+  // Únicos que los bloqueos deberían hacer imposibles de violar.
+  commerce_operations_sale_kind_key: SALES_CONCURRENT_UPDATE,
+  commerce_operations_session_kind_key: SALES_CONCURRENT_UPDATE,
+  commerce_operations_cash_movement_key: SALES_CONCURRENT_UPDATE,
+  commerce_operations_payment_key: SALES_CONCURRENT_UPDATE,
+  sales_org_folio_key: SALES_CONCURRENT_UPDATE,
+  sales_org_branch_folio_number_key: SALES_CONCURRENT_UPDATE,
+  inventory_movements_sale_variant_type_key: SALES_CONCURRENT_UPDATE,
+  cash_movements_sale_type_key: SALES_CONCURRENT_UPDATE,
+  payments_one_cash_key: SALES_CONCURRENT_UPDATE,
+  sale_discounts_one_global_key: SALES_CONCURRENT_UPDATE,
+  cash_registers_org_branch_fkey: [
+    400,
+    'invalid_branch',
+    'La sucursal no existe o está inactiva',
+  ],
+  cash_registers_org_branch_warehouse_fkey: [
+    400,
+    'invalid_warehouse',
+    'El almacén no existe, está inactivo o es de otra sucursal',
+  ],
+  payments_org_method_fkey: [
+    400,
+    'invalid_payment_method',
+    'La forma de pago no está disponible',
+  ],
+  sale_items_sale_variant_key: REPEATED_VARIANTS,
+  sale_items_org_variant_fkey: INVALID_VARIANT,
 };
 
 /**

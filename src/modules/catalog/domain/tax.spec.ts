@@ -32,6 +32,13 @@ describe('computeBreakdown', () => {
     expect(result.taxRate.toFixed(2)).toBe(TAX_RATES[profile]);
   });
 
+  it('importe 0 (partida con descuento del 100 %): base 0 e IVA 0', () => {
+    for (const profile of TAX_PROFILES) {
+      const { base, tax } = computeBreakdown(d('0.00'), profile);
+      expect(base.toFixed(2)).toBe('0.00');
+      expect(tax.toFixed(2)).toBe('0.00');
+    }
+  });
   it('tasas por perfil', () => {
     expect(TAX_PROFILES).toEqual(['IVA_16', 'IVA_8', 'IVA_0', 'EXENTO']);
     expect(computeBreakdown(d('1'), 'IVA_16').taxRate.toFixed(2)).toBe('0.16');

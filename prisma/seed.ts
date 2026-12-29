@@ -1,6 +1,7 @@
 // Entrada de `npm run db:seed` (prisma db seed → jiti prisma/seed.ts).
 // Crea la organización demo, sus roles y permisos, el usuario admin, las
-// unidades de medida, el catálogo y las existencias de ejemplo.
+// unidades de medida, las formas de pago, el catálogo, las existencias y el
+// ejemplo del POS (caja, datos del ticket y existencias negativas).
 import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { z } from 'zod';
@@ -61,6 +62,15 @@ async function main(): Promise<void> {
       if (org.inventory) {
         console.log(
           `  inventario: ${org.inventory.stocked.length} con existencia, ${org.inventory.skipped.length} saltadas`,
+        );
+      }
+      if (org.pos) {
+        console.log(`  POS creado: ${org.pos.created.join(', ') || 'nada'}`);
+        console.log(
+          `  POS ya existía: ${org.pos.existing.join(', ') || 'nada'}`,
+        );
+        console.log(
+          `  POS actualizado: ${org.pos.updated.join(', ') || 'nada'}`,
         );
       }
     }

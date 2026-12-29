@@ -8,8 +8,10 @@ Ejemplos: `users.read`, `sales.create`, `sales.cancel`, `inventory.adjust`, `pur
 La fuente única es `src/modules/authz/permissions.ts` (`PERMISSIONS`, `ROLE_MATRIX`). Un permiso mal escrito
 no compila. El seed y esta documentación salen de ese archivo.
 
-Cada endpoint declara cómo se autoriza: `@Public()`, `@AnyAuthenticated()` o `@RequirePermissions(...)` (exige
-todos). Si un endpoint no declara nada, la API no arranca. La UI solo oculta lo que el usuario no puede usar;
+Cada endpoint declara cómo se autoriza: `@Public()`, `@AnyAuthenticated()`, `@RequirePermissions(...)` (exige
+todos) o `@RequireAnyPermission(...)` (basta con uno; por ejemplo `GET /cash-registers` con `cash.open`,
+`cash_registers.manage` o `reports.cash`). Si un endpoint no declara nada, o declara a la vez los dos últimos, la API
+no arranca. La UI solo oculta lo que el usuario no puede usar;
 quien decide es la API.
 
 ## Matriz de los roles de sistema
@@ -39,16 +41,39 @@ Cada organización tiene los cuatro roles de sistema (`is_system = true`), cread
 | `inventory.transfer` | Crear, editar, enviar, recibir y cancelar transferencias | ✔ | ✔ | | ✔ |
 | `inventory.read_costs` | Ver y capturar costos de inventario | ✔ | ✔ | | ✔ |
 | `warehouses.manage` | Dar de alta, editar, desactivar y reactivar almacenes | ✔ | ✔ | | |
+| `sales.create` | Vender en su sesión de caja | ✔ | ✔ | ✔ | |
+| `sales.read` | Ver sus ventas y tickets | ✔ | ✔ | ✔ | |
+| `sales.read_all` | Ver todas las ventas de la organización | ✔ | ✔ | | |
+| `sales.cancel` | Cancelar ventas o autorizarlo con su PIN | ✔ | ✔ | | |
+| `sales.authorize_discount` | Descontar sin límite o autorizarlo con su PIN | ✔ | ✔ | | |
+| `payments.verify` | Verificar o rechazar transferencias | ✔ | ✔ | | |
+| `cash.open` | Abrir una sesión de caja | ✔ | ✔ | ✔ | |
+| `cash.close` | Cerrar su sesión y ver su corte | ✔ | ✔ | ✔ | |
+| `cash.movements` | Entradas y retiros en su sesión | ✔ | ✔ | ✔ | |
+| `cash.close_any` | Cerrar la sesión de otro cajero | ✔ | ✔ | | |
+| `reports.cash` | Ver sesiones y cortes de todas las cajas | ✔ | ✔ | | |
+| `cash_registers.manage` | Administrar cajas | ✔ | | | |
+| `ticket_settings.manage` | Editar los datos del ticket | ✔ | | | |
 
-- Cajero ("Opera la caja y consulta el catálogo"): `products.read` e `inventory.read`. Consulta productos,
-  busca por código, ve precios e imágenes y consulta existencias, kardex y documentos de inventario **sin
-  costos**; no cambia nada del catálogo ni del inventario.
+- Cajero ("Opera la caja y consulta el catálogo"): `products.read` e `inventory.read`, más `sales.create`,
+  `sales.read`, `cash.open`, `cash.close` y `cash.movements`. Consulta productos, busca por código, ve precios e
+  imágenes y consulta existencias, kardex y documentos de inventario **sin costos**; no cambia nada del catálogo ni
+  del inventario. Abre su caja, vende, ve solo **sus** ventas (una ajena responde 404), registra entradas y retiros,
+  cierra su caja y ve su corte. Para descontar sobre el límite o cancelar necesita el usuario y PIN de un supervisor
+  ([`ventas.md`](ventas.md#supervisor)); no verifica transferencias, no cierra ni ve sesiones ajenas, no administra
+  cajas ni los datos del ticket.
 - Almacenista ("Opera el almacén; da de alta y edita productos"): `products.read`, `products.create`,
   `products.update` e `inventory.read`, `inventory.adjust`, `inventory.transfer` e `inventory.read_costs`. Da
   de alta y edita productos, variantes, códigos e imágenes, sin precio; hace ajustes (incluida la existencia
   inicial con su costo y los conteos), fija mínimos y opera transferencias. No administra almacenes.
 - Gerente y Administrador tienen todo el inventario, incluido `warehouses.manage`.
-- Cajero y Almacenista no tienen permisos de usuarios. Recibirán `sales.*` cuando exista ese módulo.
+- Almacenista no vende ni opera la caja: 403 al abrir caja, confirmar una venta, listar ventas y ver cortes.
+- Gerente: todas las ventas y cajas de la organización (ver, cancelar, autorizar descuentos, verificar
+  transferencias, cerrar la caja de otro con motivo, ver todos los cortes). No administra cajas ni los datos del
+  ticket (403): eso es del Administrador.
+- Cajero y Almacenista no tienen permisos de usuarios.
+- `sales.authorize_discount` y `ticket_settings.manage` (y no `sales.discount.authorize` ni `settings.ticket`): la
+  CHECK `permissions_code_check` admite un solo punto.
 - **`inventory.read_costs`** (y no `inventory.costs.read`): la CHECK `permissions_code_check` admite un solo
   punto (`<dominio>.<acción>`). Sin este permiso las respuestas del inventario omiten las claves de costo, y un
   cuerpo con `unitCost` responde 403 `permission_denied` sin guardar nada (regla de campo, como el precio).
