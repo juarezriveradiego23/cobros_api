@@ -195,6 +195,39 @@ export function reasonCommand(
     .send({ reason });
 }
 
+/** `POST /purchase-orders/:id/receipts` sin comprobar la respuesta. `items`: `[itemId, cantidad]`. */
+export function receiveOrder(
+  server: App,
+  token: string,
+  orderId: string,
+  items: [string, string][],
+  extra: Record<string, unknown> = {},
+  key = newKey(),
+) {
+  return request(server)
+    .post(`/api/v1/purchase-orders/${orderId}/receipts`)
+    .set(bearer(token))
+    .set('Idempotency-Key', key)
+    .send({
+      items: items.map(([itemId, quantity]) => ({ itemId, quantity })),
+      ...extra,
+    });
+}
+
+/** `POST /purchase-orders/direct` sin comprobar la respuesta (cuerpo de `orderBody` + factura y condición). */
+export function receiveDirect(
+  server: App,
+  token: string,
+  body: Record<string, unknown>,
+  key = newKey(),
+) {
+  return request(server)
+    .post('/api/v1/purchase-orders/direct')
+    .set(bearer(token))
+    .set('Idempotency-Key', key)
+    .send(body);
+}
+
 /** Filas que escribe compras + inventario, para comprobar que nada quedó guardado. */
 export async function purchaseCounts(
   prisma: PrismaClient,

@@ -26,8 +26,8 @@ import {
   orderBody,
   principalWarehouse,
   purchaseCases,
-  purchaseCounts,
   reasonCommand,
+  receiveOrder,
   type PurchaseLineBody,
   type TaxProfile,
 } from './support/purchases.js';
@@ -35,7 +35,7 @@ import { createSellable } from './support/sales.js';
 
 const cases = purchaseCases();
 
-// Criterios 10, 11, 12, 13, 17, 18, 27 y 28 (requirements §6.3, §6.4, §6.7); design §5.4, §5.5, §5.8.
+// Criterios 10, 11, 12, 13, 16, 17, 18, 27 y 28 (requirements §6.3, §6.4, §6.7); design §5.4, §5.5, §5.8.
 describe('Compras: órdenes de compra (e2e)', () => {
   let app: INestApplication<App>;
   let server: App;
@@ -412,6 +412,64 @@ describe('Compras: órdenes de compra (e2e)', () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  describe('criterio 16: cierre manual', () => {
+    it('con A recibida 4 de 10 → closed con 6 no recibidas y sin movimiento; recibir después → 409', async () => {
+      const order = await createAuthorizedOrder(server, token, body([await line('10', '2.0000')]));
+      const [item] = order.items;
+      await receiveOrder(server, token, order.id, [[item.id, '4']]).expect(200);
+      const movements = () =>
+        prisma.inventoryMovement.count({ where: { organizationId: org.id } });
+      const before = await movements();
+      const noReason = await reasonCommand(server, token, order.id, 'close', ' ').expect(400);
+      expect(noReason.body.errorCode).toBe('validation_failed');
+      const closed = await reasonCommand(server, token, order.id, 'close', 'El proveedor ya no surte').expect(200);
+      expect(closed.body).toMatchObject({
+        status: 'closed',
+        closeReason: 'El proveedor ya no surte',
+        items: [{ receivedQuantity: '4', notReceivedQuantity: '6', pendingQuantity: '0' }],
+      });
+      expect(closed.body.closedBy).not.toBeNull();
+      expect(await movements()).toBe(before);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { action: 'purchase_orders.closed', entityId: order.id },
+      });
+      expect(audit.metadata).toMatchObject({
+        notReceived: [{ line: 1, sku: item.sku, quantity: '6' }],
+      });
+      const late = await receiveOrder(server, token, order.id, [[item.id, '1']]).expect(409);
+      expect(late.body.errorCode).toBe('invalid_document_state');
+      expect(late.body.message).toContain('cerrada');
+    });
+
+    it('cancelar una parcialmente recibida → 409 invalid_document_state', async () => {
+      const order = await createAuthorizedOrder(server, token, body([await line('10', '2.0000')]));
+      await receiveOrder(server, token, order.id, [[order.items[0].id, '1']]).expect(200);
+      const res = await reasonCommand(server, token, order.id, 'cancel').expect(409);
+      expect(res.body.errorCode).toBe('invalid_document_state');
+    });
+
+    it('criterio 12 (AC-007): cerrar no mueve existencias', async () => {
+      const order = await createAuthorizedOrder(server, token, body([await line('10', '2.0000')]));
+      const [item] = order.items;
+      await receiveOrder(server, token, order.id, [[item.id, '3']]).expect(200);
+      const snapshot = async () => {
+        const row = await prisma.inventory.findUniqueOrThrow({
+          where: {
+            organizationId_variantId_warehouseId: {
+              organizationId: org.id,
+              variantId: item.variantId,
+              warehouseId: principal,
+            },
+          },
+        });
+        return [row.onHand.toFixed(3), row.averageCost?.toFixed(4), row.lastMovementSeq];
+      };
+      const before = await snapshot();
+      await reasonCommand(server, token, order.id, 'close').expect(200);
+      expect(await snapshot()).toEqual(before);
+    });
+  });
+
   describe('criterio 17: cancelar', () => {
     it('un borrador y una autorizada sin recepciones → cancelled con motivo; cerrar una autorizada → 409', async () => {
       const draft = await createDraft(server, token, body([await line()]));
@@ -581,7 +639,5 @@ describe('Compras: órdenes de compra (e2e)', () => {
     expect(bad.body.errorCode).toBe('validation_failed');
     const missing = await get('/purchase-orders/0190d0c0-0000-7000-8000-000000000001').expect(404);
     expect(missing.body.errorCode).toBe('purchase_order_not_found');
-    const counts = await purchaseCounts(prisma, org.id);
-    expect(counts.goodsReceipts).toBe(0);
   });
 });
