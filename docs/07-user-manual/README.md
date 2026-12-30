@@ -61,3 +61,74 @@ con su motivo. No puedes retirar más del efectivo que debería haber en la caja
 4. Una caja cerrada no se reabre: para seguir vendiendo, abre otra sesión.
 
 Si te vas sin cerrar, un gerente puede cerrar tu caja con un motivo.
+
+## Manual breve de compras
+
+Una **orden de compra** es lo que le pides a un proveedor. El Almacenista la captura, un Gerente o Administrador la
+**autoriza** y, cuando llega la mercancía, el Almacenista la **recibe**: en ese momento suben las existencias. Los
+costos se capturan **sin IVA**; el IVA se muestra aparte y no entra al costo del producto.
+
+| Quién | Puede |
+| --- | --- |
+| Almacenista | Ver proveedores; crear y editar órdenes en borrador; recibir; recepción directa; PDF y WhatsApp |
+| Gerente y Administrador | Todo lo anterior, más dar de alta y editar proveedores, autorizar, cerrar y cancelar órdenes |
+| Cajero | Nada de compras |
+
+### 1. Dar de alta un proveedor
+
+1. Entra a **Proveedores** y pulsa **Nuevo proveedor** (solo Gerente o Administrador).
+2. Escribe la **razón social**; lo demás es opcional: nombre comercial, **RFC** (12 caracteres para persona moral,
+   13 para persona física; se guarda en mayúsculas), teléfono, correo, dirección, **días de crédito** (0 = de
+   contado) y notas.
+3. Agrega sus contactos con **Agregar contacto** (nombre, puesto, teléfono y correo; hasta 10).
+4. Pulsa **Guardar**. Un RFC repetido en tu organización no se acepta. Un proveedor que ya no usas se
+   **desactiva** (no se borra): deja de aparecer al crear órdenes, pero sus órdenes autorizadas se siguen
+   recibiendo.
+
+### 2. Crear una orden de compra
+
+1. Entra a **Compras** y pulsa **Nueva orden**.
+2. Pulsa **Elegir proveedor** y búscalo por nombre o RFC; elige el **almacén destino** donde llegará la mercancía.
+3. Pulsa **Agregar partida**, busca el producto por SKU o nombre y captura la **cantidad** y el **costo sin IVA**.
+   Si el proveedor te da descuento, elige porcentaje o monto en la partida. La tasa de IVA viene del producto y se
+   puede cambiar.
+4. Abajo ves el subtotal, el descuento, el IVA por tasa y el total. Pulsa **Guardar**: la orden queda en
+   **Borrador** con su folio (`OC-MATRIZ-000002`, por ejemplo). Mientras siga en borrador la puedes **Editar**.
+
+### 3. Autorizar la orden
+
+1. El Gerente o Administrador abre la orden en **Compras** y revisa partidas, costos y total.
+2. Pulsa **Autorizar** y confirma. Si alguien editó la orden mientras la revisabas, la app avisa y recarga: revísala
+   otra vez antes de autorizar.
+3. Una orden autorizada ya no se edita. Si hay que cambiarla, se **cancela** con un motivo y se crea otra.
+
+### 4. Recibir la mercancía
+
+1. Abre la orden autorizada y pulsa **Recibir**. Cada partida trae lo que falta por llegar; corrígelo si llegó menos.
+2. Si traes la factura, captura su **folio** y fecha, y elige **Contado** o **Crédito** (con crédito, la app calcula
+   el vencimiento con los días del proveedor).
+3. Pulsa **Confirmar recepción** y confirma. Las existencias suben y el kardex muestra "Recepción de compra" con el
+   folio `RC-…` y su orden. Si llegó solo una parte, la orden queda **Parcialmente recibida** y la puedes volver a
+   recibir cuando llegue el resto. Si se va la red, vuelve a intentarlo: la recepción no se duplica.
+4. Si el proveedor ya no enviará lo que falta, el Gerente **cierra** la orden con un motivo; lo pendiente queda como
+   no recibido.
+
+### 5. Recepción directa (sin orden previa)
+
+Para mercancía que llegó sin orden (por ejemplo, una compra urgente en mostrador):
+
+1. En **Compras** pulsa **Recepción directa**.
+2. Elige proveedor y almacén, agrega las partidas con cantidad y costo sin IVA, y captura la factura y si es de
+   contado o a crédito.
+3. Pulsa **Registrar recepción** y confirma. Se crea una orden ya **Recibida** (con la etiqueta "Recepción directa"
+   y sin autorizador) y las existencias suben de inmediato. El filtro **Recepciones directas** de la lista las
+   muestra.
+
+### 6. Mandar la orden por WhatsApp
+
+1. Abre la orden en **Compras**.
+2. **Enviar por WhatsApp** propone el teléfono del proveedor y el de cada contacto; elige uno (o escribe otro) y se
+   abre WhatsApp con el resumen de la orden: folio, partidas, cantidades y total.
+3. Para mandar el documento completo usa **Compartir** (elige WhatsApp en el teléfono) o **Descargar PDF** y
+   adjúntalo; **Imprimir** abre la impresión si tu equipo tiene impresora. El PDF es `orden-compra-<FOLIO>.pdf`,
+   en tamaño carta. Un borrador sale marcado como "BORRADOR" y una orden cancelada como "CANCELADA".

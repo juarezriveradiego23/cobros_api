@@ -249,27 +249,63 @@ proveedor "Mayorista del Norte" (RFC `FMN020202CD2`, 30 días) y la orden de eje
 directa, y no toca `DEMOB-PIN-BL`, `DEMOB-SEM-1K` ni `DEMOB-CLA-KG` (las usan las integraciones). Lee la existencia y
 el promedio antes y calcula lo esperado, sin suponer el estado previo.
 
-1. Con `qa-cajero`, `qa-almacen` y `qa-gerente` (tokens en variables, nunca impresos): 401 sin token en
-   `/suppliers` y `/purchase-orders`; `qa-cajero` 403 en `GET /purchase-orders`.
+1. Login de `qa-admin`, `qa-gerente`, `qa-cajero` y `qa-almacen` (PIN leídos de `.env` a un archivo temporal; tokens
+   en archivos `0600` que curl lee con `-H @archivo`, nunca impresos).
 2. `qa-gerente` da de alta un proveedor con un RFC derivado del timestamp de la corrida (así no choca con
-   `supplier_rfc_taken` en corridas repetidas); `qa-almacen` recibe 403 al darlo de alta.
-3. `qa-almacen` crea un borrador de `DEMOB-PIN-HU`; la existencia y el promedio no cambian. `qa-almacen` recibe 403 al
-   autorizar; `qa-gerente` autoriza con la versión del detalle; repetir con la misma clave da 200 y
-   `Idempotent-Replayed: true`, y con una versión vieja en otra orden, 409 `purchase_order_changed`.
-4. `qa-almacen` recibe una parte con la factura `F-LIVE-<timestamp>` a crédito: la orden queda
-   `partially_received`, la existencia sube lo recibido y el promedio es el esperado; repetir con la misma clave da
-   200 con `Idempotent-Replayed: true` sin otro movimiento; recibir más de lo pendiente → 409
-   `receipt_exceeds_pending`; otra recepción con la misma factura → 409 `duplicate_supplier_invoice`.
-5. `qa-gerente` cierra la orden con motivo: `notReceivedQuantity` en la partida y el evento con el motivo.
-6. `qa-almacen` hace una recepción directa de `DEMOB-MAN-01` (201, `origin: direct`, un solo evento
-   `null → received`) y la repite con la misma clave (201 y `Idempotent-Replayed: true`, una sola orden).
-7. El kardex de las dos variantes muestra "Recepción de compra" con el folio `RC-` y su orden; el listado filtra por
-   `origin=direct` y por `dueStatus=due_soon&days=60`; con el token de `demo-b`, una orden de `demo` → 404.
-8. `npm run inventory:reconcile` → 0 diferencias; revisar que el log no tenga PIN, `Bearer ` ni la cookie de
-   refresco, y detener la API del 3100.
+   `supplier_rfc_taken` en corridas repetidas) y lo recibe en mayúsculas.
+3. `qa-almacen` crea un borrador de 10 `DEMOB-PIN-HU` a 100.0000 `IVA_16` con 10 % de descuento: `inventoryUnitCost`
+   90.0000 y total 1044.00.
+4. `qa-almacen` recibe 403 al autorizar; `qa-gerente` autoriza con la versión del detalle (200).
+5. `qa-almacen` recibe 4: la orden queda `partially_received`; repetir con la misma clave da 200 con
+   `Idempotent-Replayed: true`, la misma recepción y los mismos movimientos. Recibe los 6 restantes: `received`.
+6. `GET /inventory/stock`: existencia +10 y el promedio esperado (90.0000 si la existencia previa era ≤ 0). El
+   kardex muestra dos `purchase_receipt` de la orden a 90.0000 (sin IVA) con el folio `RC-` y su orden.
+7. `qa-almacen` hace una recepción directa de 2 `DEMOB-MAN-01` con la factura `F-LIVE-<timestamp>` a crédito: 201,
+   `origin: direct`, `received`, sin `authorizedBy`, folios `OC-` y `RC-`, un solo evento `null → received`, y
+   aparece en `GET /purchase-orders?origin=direct`.
+8. `qa-cajero` recibe 403 en `GET /suppliers`, `GET /purchase-orders` y `POST /purchase-orders/direct`; sin token,
+   401 en `/suppliers` y `/purchase-orders`.
+9. `npm run inventory:reconcile` → 0 diferencias. El log de la API no debe tener los PIN, la cookie `cobros_rt`,
+   JWT (`eyJ`) ni `Bearer ` seguido de un token. Los 401 registran la cabecera de respuesta
+   `www-authenticate: Bearer realm="api"`, que es el desafío y no un token. Detener la API del 3100.
 
-Cada corrida deja un proveedor, dos órdenes y sus recepciones en `demo-b`, y sube la existencia de `DEMOB-PIN-HU`
-y `DEMOB-MAN-01`. Los ejemplos con curl están en `../03-api/compras.md`.
+Cada corrida deja un proveedor, dos órdenes y tres recepciones en `demo-b`, y sube la existencia de `DEMOB-PIN-HU`
+(10) y `DEMOB-MAN-01` (2). Los ejemplos con curl están en `../03-api/compras.md`; los casos de borde (versión vieja,
+más de lo pendiente, factura repetida, cierre, aislamiento) los cubren las e2e de compras.
+
+### Integración de compras en la app
+
+`cobros_front/integration_test/purchases_test.dart` corre en Linux contra la misma API en el 3100 con `demo-b`:
+`qa-almacen` crea una orden de 1 `DEMOB-PIN-BL` a 310.0000 con el proveedor "Mayorista del Norte" en `principal`,
+`qa-gerente` la autoriza y `qa-almacen` la recibe completa; la existencia sube 1 y el kardex muestra arriba
+"Recepción de compra" con `RC-… (OC-…)`. Necesita los dos seeds y cuatro `--dart-define` además de
+`config/dev.json`:
+
+| `--dart-define` | Valor |
+| --- | --- |
+| `API_BASE_URL` | `http://127.0.0.1:3100` (nunca el de `config/dev.json`) |
+| `ORGANIZATION_CODE` | `demo-b` |
+| `E2E_WAREHOUSE_PIN` | `QA_WAREHOUSE_PIN` de `.env` (PIN de `qa-almacen`) |
+| `E2E_MANAGER_PIN` | `QA_GERENTE_PIN` de `.env` (PIN de `qa-gerente`) |
+
+`E2E_WAREHOUSE_USERNAME` y `E2E_MANAGER_USERNAME` son opcionales (por defecto `qa-almacen` y `qa-gerente`). Desde
+`cobros_front`:
+
+```bash
+QA_WAREHOUSE_PIN=$(grep '^QA_WAREHOUSE_PIN=' ../cobros_api/.env | cut -d= -f2)
+QA_GERENTE_PIN=$(grep '^QA_GERENTE_PIN=' ../cobros_api/.env | cut -d= -f2)
+DISPLAY=:1 flutter test integration_test/purchases_test.dart -d linux \
+  --dart-define-from-file=config/dev.json \
+  --dart-define=API_BASE_URL=http://127.0.0.1:3100 \
+  --dart-define=ORGANIZATION_CODE=demo-b \
+  --dart-define=E2E_WAREHOUSE_PIN=$QA_WAREHOUSE_PIN --dart-define=E2E_MANAGER_PIN=$QA_GERENTE_PIN
+```
+
+Para que los PIN no queden en la línea de comandos, se pueden poner en un JSON temporal con permisos `0600`
+(`{"E2E_WAREHOUSE_PIN": "…", "E2E_MANAGER_PIN": "…"}`) y pasarlo con un segundo `--dart-define-from-file`. Cada
+corrida sube 1 la existencia de `DEMOB-PIN-BL` en `principal` sin cambiar su promedio. El resto de las
+integraciones (`auth_login_test`, `catalog_test`, `inventory_test`, `pos_test`) y su equivalente en Windows están
+en el `README.md` de `cobros_front`.
 
 ## Credenciales de prueba
 
