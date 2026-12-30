@@ -13,6 +13,7 @@ import type {
 import {
   inactiveDefaultWarehouse,
   invalidBranch,
+  warehouseHasOpenPurchaseOrders,
   warehouseHasOpenTransfers,
   warehouseHasStock,
   warehouseInUse,
@@ -270,6 +271,17 @@ export class WarehousesService {
         });
         if (openTransfer) {
           throw warehouseHasOpenTransfers();
+        }
+        const openPurchaseOrder = await tx.purchaseOrder.findFirst({
+          where: {
+            organizationId,
+            warehouseId: warehouse.id,
+            status: { in: ['authorized', 'partially_received'] },
+          },
+          select: { id: true },
+        });
+        if (openPurchaseOrder) {
+          throw warehouseHasOpenPurchaseOrders();
         }
         const cashRegister = await tx.cashRegister.findFirst({
           where: { organizationId, warehouseId: warehouse.id, isActive: true },

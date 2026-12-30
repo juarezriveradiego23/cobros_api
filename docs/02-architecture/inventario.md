@@ -1,7 +1,7 @@
 # Inventario: arquitectura
 
-Cómo está construido el módulo de inventario (`src/modules/inventory/`) y cómo deben usarlo los módulos
-siguientes (ventas, compras, sincronización). Las reglas de negocio están en
+Cómo está construido el módulo de inventario (`src/modules/inventory/`) y cómo lo usan los demás módulos
+(ventas, compras y, más adelante, sincronización). Las reglas de negocio están en
 [`../04-business-rules/inventario.md`](../04-business-rules/inventario.md) y el contrato HTTP en
 [`../03-api/inventario.md`](../03-api/inventario.md).
 
@@ -19,7 +19,8 @@ siguientes (ventas, compras, sincronización). Las reglas de negocio están en
 | `domain/` | reglas puras con pruebas unitarias: cantidades, costo promedio, motivos y conteo, hash de la operación, folios, emparejamiento de movimientos |
 
 `InventoryModule` importa `AuditModule` y `CatalogModule` (por `SequencesService`, que da los folios) y exporta
-`InventoryLedgerService` e `InventoryReconciliation`.
+`InventoryLedgerService`, `InventoryReconciliation`, `InventoryTx` e `InventoryOperationsService` (los dos últimos los
+usa `PurchasesModule`).
 
 ## Libro inmutable y saldo materializado
 
@@ -31,8 +32,9 @@ siguientes (ventas, compras, sincronización). Las reglas de negocio están en
   `average_cost`, `minimum_quantity` y `last_movement_seq` (0 = sin movimientos). Se materializa para leer y
   bloquear una sola fila en cada operación, en vez de sumar el libro.
 - La CHECK `inventory_movements_source_check` exige exactamente un documento: el ajuste para los tipos de ajuste,
-  la transferencia para los de transferencia y la venta (`sale_id`) para `sale` y `sale_cancellation`; ninguno para
-  los reservados (`sale_return`, `purchase_receipt`, `supplier_return`), hasta que existan sus tablas. La CHECK
+  la transferencia para los de transferencia, la venta (`sale_id`) para `sale` y `sale_cancellation` y la recepción
+  de compra (`goods_receipt_id`) para `purchase_receipt`; ninguno para los reservados (`sale_return`,
+  `supplier_return`), hasta que existan sus tablas. La CHECK
   `on_hand >= 0` de `inventories` ya no existe: los negativos los controla el ledger.
 - Cantidades y costos son `Prisma.Decimal` en todo el código (nunca `number`); los cálculos usan
   `Decimal.clone({ precision: 40 })` para no perder dígitos con saldos grandes.
@@ -45,7 +47,7 @@ llama**: no abre transacciones, no audita, no consulta permisos ni conoce docume
 ```ts
 lock(tx, organizationId, keys: StockKey[], { alsoRequireActive? }): Promise<Map<string, LockedStock>>
 record(tx, {
-  organizationId, actorId, source: { adjustmentId? | transferId? | saleId? }, lines: LedgerLine[],
+  organizationId, actorId, source: { adjustmentId? | transferId? | saleId? | goodsReceiptId? }, lines: LedgerLine[],
   limit?: 'on_hand' | 'available', allowNegative?, alsoRequireActive?,
 }): Promise<{ movements: LedgerMovement[]; balances: LedgerBalance[]; resolutions: LedgerCostResolution[] }>
 reserve(tx, { organizationId, variantId, warehouseId, quantity }): Promise<LedgerBalance>
@@ -56,7 +58,8 @@ release(tx, { organizationId, variantId, warehouseId, quantity }): Promise<Ledge
   da el signo; `line` solo sirve para los errores de partida. En una entrada, `unitCost` ausente toma el promedio
   vigente; un `Decimal` es el **costo del documento**. `null` solo con `sale_cancellation` (cancelación de una
   salida que no tuvo costo); con otro tipo es un bug del llamador (500).
-- `source` debe cuadrar con el tipo (`assertSource`): `sale` y `sale_cancellation` exigen `saleId` y nada más.
+- `source` debe cuadrar con el tipo (`assertSource`): `sale` y `sale_cancellation` exigen `saleId` y nada más;
+  `purchase_receipt` exige `goodsReceiptId` y nada más (sin él es un bug del llamador, 500).
 - `allowNegative` solo surte efecto con `limit: 'on_hand'` y `organizations.allow_negative_stock` encendido. Solo
   `SalesService.confirm` lo pasa; ajustes, conteos y envíos siguen respondiendo 409 `insufficient_stock`.
 - `initial_stock` sobre un saldo que ya tiene movimientos se admite si todos son `sale` o `sale_cancellation`
@@ -103,7 +106,8 @@ sin existencia"). En `record`, después de `lock`:
   materializada que conciliar. El detalle de la venta calcula el costo efectivo de cada partida (`lineCost` de
   `sales.service.ts`).
 - **Reportes.** El módulo de reportes usará el costo resuelto: `sale_items.unit_cost × cantidad` o, si es `NULL`,
-  `Σ amount` de las resoluciones de su salida, y el resto como pendiente.
+  `Σ amount` de las resoluciones de su salida, y el resto como pendiente. El costo de ventas excluye las
+  ventas canceladas, aunque tengan tramos de resolución (la cancelación devuelve la mercancía al costo resuelto).
 
 ### Quién lo usa
 
@@ -112,34 +116,47 @@ sin existencia"). En `record`, después de `lock`:
   `record` con `sale_cancellation` al costo de la salida original (o `null`: el ledger usa el costo resuelto si lo
   hay). El kardex muestra la venta como
   documento (`{ type: 'sale', id, folio }`).
+- **Compras** ([`compras.md`](compras.md)): la recepción (y la directa) llama `lock` y después `record` con una
+  línea `purchase_receipt` por partida recibida, `source: { goodsReceiptId }` y `unitCost` = costo `u` de la
+  partida (sin IVA): recalcula el promedio y resuelve las ventas pendientes de costo, como cualquier entrada con
+  costo. Sin `limit` ni `allowNegative` (es entrada). Una orden de compra no toca existencias fuera de la
+  recepción. El kardex muestra `{ type: 'purchase_receipt', id, folio, purchaseOrder: { id, folio } }`.
 
 ### Usos futuros
 
 - **Devoluciones**: `sale_return` cuando exista la devolución parcial.
-- **Compras**: la recepción llama `record` con `purchase_receipt` y el costo de la factura (recalcula el
-  promedio y resuelve las ventas pendientes de costo, como cualquier entrada con costo). Una orden de compra no toca existencias.
 - **Sincronización**: `/sync/push` guarda el `operation_id` del dispositivo en `inventory_operations` y llama
   `record` en la misma transacción; los cupos offline usan `reserve`/`release`.
 
 ## Concurrencia
 
 Bloqueo pesimista de las filas de saldo y cálculo en la aplicación, con READ COMMITTED. Toda transacción que toca
-inventario toma los bloqueos en este orden (cada grupo por `id`; los saldos por `(warehouse_id, variant_id)`):
+inventario o compras toma los bloqueos en este orden, con una sola numeración (cada grupo por `id`; los saldos por
+`(warehouse_id, variant_id)`):
 
-1. documento (`stock_adjustments` o `stock_transfers`) `FOR UPDATE`;
+0. bloqueo consultivo de la `Idempotency-Key` (solo la recepción directa, que no tiene documento que bloquear);
+1. documento `FOR UPDATE`: `stock_adjustments`, `stock_transfers` o `purchase_orders` (editar, autorizar, recibir,
+   cerrar, cancelar); ninguna transacción toma dos documentos;
 2. sucursal `FOR NO KEY UPDATE` (solo al cambiar el almacén predeterminado);
-3. productos `FOR SHARE`;
-4. unidades `FOR SHARE` (leídas en una sentencia nueva después del bloqueo: ven un cambio de unidad recién
+3. `suppliers` `FOR SHARE` (autorizar y recepción directa); `FOR NO KEY UPDATE` solo al editar, desactivar o
+   reactivar el proveedor, que no toma nada más;
+4. productos `FOR SHARE`;
+5. unidades `FOR SHARE` (leídas en una sentencia nueva después del bloqueo: ven un cambio de unidad recién
    confirmado);
-5. almacenes `FOR SHARE` en el ledger; `FOR UPDATE` al editar, desactivar o reactivar. Al cambiar el
-   predeterminado, el almacén que se marca y el predeterminado actual se toman **juntos**, `ORDER BY id`, antes de
-   cualquier `UPDATE`;
-6. filas de `inventories`, una por clave con `INSERT … ON CONFLICT DO UPDATE … RETURNING` (crea y bloquea en una
+6. almacenes `FOR SHARE` (autorizar una compra lo toma a mano; el ledger en los demás); `FOR UPDATE` al editar,
+   desactivar o reactivar. Al cambiar el predeterminado, el almacén que se marca y el predeterminado actual se toman
+   **juntos**, `ORDER BY id`, antes de cualquier `UPDATE`;
+7. filas de `inventories`, una por clave con `INSERT … ON CONFLICT DO UPDATE … RETURNING` (crea y bloquea en una
    sentencia);
-7. fila de `sequences` (solo al crear un borrador).
+8. `sequences`: una sola fila (borrador de ajuste, transferencia u orden de compra, o la recepción), o
+   `goods_receipt:<b>` y luego `purchase_order:<b>` (orden alfabético) en la recepción directa.
 
 Un `UPDATE` cuenta como bloqueo de las filas que toca, así que cada grupo se bloquea completo antes de escribir en
-él. Guardar un borrador no toma nada de 2 a 6 (valida con lecturas simples). El catálogo toma producto antes que
+él. Guardar un borrador (de ajuste, transferencia u orden de compra) no toma nada de 2 a 7 (valida con lecturas
+simples). Las FK de compras toman `FOR KEY SHARE` sobre sucursal, proveedor, almacén, variante y producto al
+insertar; es compatible con `FOR SHARE` y `FOR NO KEY UPDATE` y solo espera a un `FOR UPDATE` del catálogo o del
+almacén, cuyos dueños no piden después filas de compras: no forma ciclo. Las carreras de compras están en
+[`compras.md`](compras.md#concurrencia). El catálogo toma producto antes que
 unidad, igual que el inventario, y no toma almacenes ni saldos: no hay ciclo. El cambio de unidad de un producto y
 la baja de precisión de una unidad consultan los movimientos con el producto o la unidad `FOR UPDATE`, así que
 esperan a una aplicación en curso y ven su movimiento (409).
@@ -185,6 +202,8 @@ diferencias:
 - `transfer_item`: una partida recibida con `enviada ≠ recibida + faltante`;
 - `transfer_movements`: una transferencia enviada o recibida cuyos `transfer_out` no suman lo enviado o cuyos
   `transfer_in` no suman lo recibido;
+- `purchase_item` y `purchase_receipt_movements`: recibido de las partidas de compra contra sus recepciones, y cada
+  partida de recepción contra su movimiento `purchase_receipt` ([`compras.md`](compras.md#conciliación));
 - `cost_resolution` (`problem`): `row`, un tramo cuya salida no es una venta sin costo, cuya entrada no es posterior
   o no tiene costo, o cuyo costo o importe (`round(cantidad × costo, 2)`) no cuadran; `outbound`, una salida resuelta
   por más de lo vendido; `inbound`, una entrada que costeó más de `min(cantidad, max(0, −existencia previa))`.

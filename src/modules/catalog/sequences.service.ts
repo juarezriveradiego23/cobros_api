@@ -5,13 +5,19 @@ import {
 } from '@nestjs/common';
 import type { Tx } from './catalog-tx.js';
 
-/** `sale:<branch_id>`: folio de ventas por sucursal (`saleSequenceCode`). */
+/**
+ * `sale:<branch_id>`: folio de ventas por sucursal (`saleSequenceCode`).
+ * `purchase_order:<branch_id>` y `goods_receipt:<branch_id>`: folios de
+ * compras por sucursal (`purchases/domain/purchase-folio.ts`).
+ */
 export type SequenceCode =
   | 'internal_barcode'
   | 'sku'
   | 'stock_adjustment'
   | 'stock_transfer'
-  | `sale:${string}`;
+  | `sale:${string}`
+  | `purchase_order:${string}`
+  | `goods_receipt:${string}`;
 
 /** Candidatos descartados seguidos antes de rendirse (500). */
 export const MAX_SEQUENCE_ATTEMPTS = 1000;

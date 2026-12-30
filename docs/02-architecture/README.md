@@ -26,6 +26,8 @@ Por ahora todo corre en local: PostgreSQL, Redis y MinIO en Docker, la API en el
   conciliación y preparación offline.
 - [Ventas y caja](ventas-y-caja.md): módulo `sales`, transacción de confirmación, cancelación y caja, orden de
   bloqueos, idempotencia con `commerce_operations`, logs, preparación offline y generación del ticket en la app.
+- [Compras](compras.md): módulo `purchases`, transacción de la recepción y de la recepción directa, carreras,
+  idempotencia en `inventory_operations` y conciliación de recepciones.
 
 ## Estructura del código
 
@@ -41,15 +43,17 @@ src/
   queues/            conexión de BullMQ (sin colas todavía)
   storage/           disco de imágenes (S3Disk) para StorageModule
   modules/           módulos de negocio: auth, authz, users, roles, branches, audit, health, catalog,
-                     inventory, sales
+                     inventory, sales, purchases
                      (catalog/domain: reglas puras de IVA, dinero, EAN-13, búsqueda y categorías;
                      inventory/domain: cantidades, costo promedio, motivos de ajuste, hash y folios;
-                     sales/domain: cálculo de la venta, reglas de pago, hash, folios y efectivo esperado)
+                     sales/domain: cálculo de la venta, reglas de pago, hash, folios y efectivo esperado;
+                     purchases/domain: cálculo de la compra, importes de recepción, RFC, fechas, folios y hash)
   generated/prisma/  cliente Prisma generado (no se versiona)
 prisma/
-  schema.prisma      esquema (organizaciones, usuarios, roles, auditoría, catálogo, inventario, ventas y caja)
+  schema.prisma      esquema (organizaciones, usuarios, roles, auditoría, catálogo, inventario, ventas, caja y
+                     compras)
   seed.ts            entrada de npm run db:seed
-  seed-qa.ts         entrada de npm run db:seed:qa (usuarios de prueba de demo-b)
+  seed-qa.ts         entrada de npm run db:seed:qa (usuarios de prueba y orden de compra de ejemplo de demo-b)
   reconcile-inventory.ts  entrada de npm run inventory:reconcile (conciliación del inventario)
   migrations/        migraciones SQL
 test/                pruebas e2e

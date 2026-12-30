@@ -2,21 +2,34 @@ import { createHash } from 'node:crypto';
 import type { Prisma } from '../../../generated/prisma/client.js';
 
 export type OperationKind =
-  'adjustment_apply' | 'transfer_send' | 'transfer_receive';
+  | 'adjustment_apply'
+  | 'transfer_send'
+  | 'transfer_receive'
+  | 'purchase_authorize'
+  | 'purchase_receive'
+  | 'purchase_receive_direct'
+  | 'purchase_close'
+  | 'purchase_cancel';
 
 /**
  * Hash de una operación idempotente (design §8.3): SHA-256 hex de
  * `JSON.stringify({ kind, documentId, payload })`. `documentId` es el id
  * leído de la BD; se pasa a minúsculas por si el llamador usó el de la ruta.
+ * `null` solo en la recepción directa (el documento aún no existe): queda
+ * `"documentId":null`.
  */
 export function operationHash(
   kind: OperationKind,
-  documentId: string,
+  documentId: string | null,
   payload: unknown,
 ): string {
   return createHash('sha256')
     .update(
-      JSON.stringify({ kind, documentId: documentId.toLowerCase(), payload }),
+      JSON.stringify({
+        kind,
+        documentId: documentId === null ? null : documentId.toLowerCase(),
+        payload,
+      }),
     )
     .digest('hex');
 }

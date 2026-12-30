@@ -21,6 +21,7 @@ npm run prisma:studio    # explorador web de datos
 | `catalog`    | `CREATE EXTENSION IF NOT EXISTS pg_trgm;` y las tablas del catálogo de productos (abajo) |
 | `inventory`  | Saldos, libro de movimientos, ajustes, transferencias, lotes (sin lógica) e idempotencia; `organizations.allow_negative_stock` y `products.tracks_lots` (abajo) |
 | `pos_sales_cash` | Formas de pago, cajas, sesiones y movimientos de efectivo, ventas, partidas, descuentos, desglose de IVA, pagos y sus eventos, reembolsos e idempotencia comercial; datos del ticket y límite de descuento en `organizations`/`branches`; `inventory_movements.sale_id`; sin `inventories_on_hand_check` (abajo) |
+| `purchases` | Proveedores y contactos, órdenes de compra con partidas e historial, recepciones y sus partidas; `inventory_movements.goods_receipt_id`, `inventory_operations.purchase_order_id`/`goods_receipt_id` y los tipos `purchase_*` de operación (abajo) |
 
 ### Flujo para migraciones con CHECK
 
@@ -238,6 +239,63 @@ corre en una transacción):
 Las sumas que cruzan filas (Σ partidas = total, Σ desglose = total, Σ pagos aplicados = total, esperado = fondo + Σ
 movimientos) las garantiza `SalesService`/`CashSessionsService` en la misma transacción y las prueban las e2e.
 
+## Tablas de `purchases`
+
+Migración `20261229223433_purchases`. Mismas convenciones: PK `uuid` v7, `organization_id`, `UNIQUE(organization_id,
+id)`, FK compuestas `ON DELETE RESTRICT` y `timestamptz(3)`. Importes `Decimal(14, 2)`, cantidades `Decimal(13, 3)`,
+costos `Decimal(14, 4)`, tasas `Decimal(5, 4)`. Ninguna tiene ruta de borrado. Enums nuevos:
+`purchase_order_status` (`draft`, `authorized`, `partially_received`, `received`, `closed`, `cancelled`),
+`purchase_order_origin` (`normal`, `direct`), `purchase_payment_terms` (`cash`, `credit`) y `purchase_payment_status`
+(`pending`, `partially_paid`, `paid`; hoy siempre `pending`). `inventory_operation_kind` gana `purchase_authorize`,
+`purchase_receive`, `purchase_receive_direct`, `purchase_close` y `purchase_cancel`.
+
+| Tabla | Para qué | Restricciones e índices principales |
+| --- | --- | --- |
+| `suppliers` | Proveedor: razón social, nombre comercial, RFC, contacto, días de crédito, `search_text`, activo | `suppliers_org_rfc_key` = `UNIQUE(organization_id, rfc)` (varios `NULL` no chocan); índice `(organization_id, is_active, legal_name)` y GIN trigram `suppliers_search_text_trgm_idx` |
+| `supplier_contacts` | Contactos del proveedor con `position` 1–10; se reemplazan completos al editar | `UNIQUE(supplier_id, position)`; índice `(organization_id, supplier_id)` |
+| `purchase_orders` | Orden: folio `OC-`, sucursal, almacén, proveedor, estado, origen, versión, totales y quién y cuándo autorizó, recibió, cerró o canceló | `purchase_orders_org_folio_key`; `purchase_orders_receipt_ref_key` = `UNIQUE(organization_id, id, supplier_id, warehouse_id, branch_id)` (destino de la FK de las recepciones); FK `purchase_orders_org_branch_warehouse_fkey` (el almacén es de la sucursal) y `purchase_orders_org_supplier_fkey`; índices `(organization_id, created_at)`, `(…, status, created_at)`, `(…, supplier_id, created_at)` y `(…, warehouse_id, status)` |
+| `purchase_items` | Partidas: fotografía (SKU, nombres, unidad), cantidad, costo, perfil y tasa, descuento, importes, costo al inventario `u`, recibido y no recibido | `UNIQUE(purchase_order_id, line_number)`; `purchase_items_order_variant_key` (variante sin repetir); `purchase_items_receipt_ref_key`; FK `purchase_items_org_variant_fkey` y `purchase_items_org_product_fkey`; índice `(organization_id, variant_id)` |
+| `purchase_order_events` | Historial: estado anterior y nuevo, motivo, recepción y autor; una fila por cambio de estado y por recepción | índice `(organization_id, purchase_order_id, created_at)` |
+| `goods_receipts` | Recepción: folio `RC-`, fecha de negocio, factura del proveedor (citext), condición de pago, días, vencimiento, estado de pago y totales | `goods_receipts_org_folio_key`; `goods_receipts_supplier_invoice_key` = `UNIQUE(organization_id, supplier_id, supplier_invoice_folio)`; FK `goods_receipts_order_fkey` (proveedor, almacén y sucursal = los de la orden); `goods_receipts_order_ref_key`; índices `(organization_id, purchase_order_id, created_at)` y `(organization_id, due_date)` |
+| `goods_receipt_items` | Partidas recibidas (qᵣ > 0) con costo `u` e importes acumulados | `goods_receipt_items_receipt_item_key` = `UNIQUE(goods_receipt_id, purchase_item_id)`; FK `goods_receipt_items_receipt_fkey` y `goods_receipt_items_item_fkey` (la partida es de la orden de la recepción y de la misma variante); índice `(organization_id, purchase_item_id)` |
+
+Columnas nuevas en tablas existentes:
+
+- `inventory_movements.goods_receipt_id` (FK `inventory_movements_org_goods_receipt_fkey`),
+  `inventory_movements_goods_receipt_variant_key` = `UNIQUE(goods_receipt_id, variant_id)` e índice
+  `(organization_id, goods_receipt_id)`.
+- `inventory_operations.purchase_order_id` y `goods_receipt_id` (FK compuestas), `inventory_operations_goods_receipt_key`
+  = `UNIQUE(goods_receipt_id)` e índice `(organization_id, purchase_order_id)`.
+
+**CHECK manuales** (al final de `migration.sql`; los enums se comparan con `::text`):
+
+- `suppliers_*_check`: razón social 1–150, nombre comercial 1–100, RFC `^[A-ZÑ&]{3,4}[0-9]{6}[A-Z0-9]{2}[0-9A]$` (la
+  fecha la revisa la API), teléfono `^[0-9 +()-]{1,20}$`, correo ≤ 254 con `@`, dirección 1–300, notas 1–1000, días
+  de crédito 0–365 y `is_active = (deactivated_at IS NULL)`. `supplier_contacts_check`: `position` 1–10, nombre,
+  puesto, teléfono y correo.
+- `purchase_orders_folio_check` (`^OC-[A-Z0-9-]{2,32}-[0-9]{6,}$`), `purchase_orders_amounts_check` (subtotal −
+  descuento + IVA = total, total > 0 y ≤ 9999999.99, 1–200 partidas, versión ≥ 1), `purchase_orders_text_check` y
+  `purchase_orders_state_check` (cada estado con sus columnas de autorización, recepción, cierre y cancelación, el
+  origen `direct` solo en `received` sin autorización, y las fechas ≥ `created_at`).
+- `purchase_items_line_check`, `purchase_items_quantity_check` (0 ≤ recibida ≤ pedida; no recibida = pedida −
+  recibida), `purchase_items_cost_check` (costo > 0, 0 ≤ `u` ≤ costo y `u = 0` si el neto es 0),
+  `purchase_items_amounts_check` (S = `round(q × c, 2)`, N = S − D, IVA = `round(N × tasa, 2)`, T = N + IVA),
+  `purchase_items_discount_check` y `purchase_items_tax_rate_check` (perfil ↔ tasa, como en ventas).
+- `purchase_order_events_check`: motivo solo en `closed`/`cancelled` y recepción solo en
+  `partially_received`/`received`.
+- `goods_receipts_folio_check` (`^RC-…`), `goods_receipts_invoice_check` (folio 1–40 recortado, sin caracteres de
+  control; fecha de factura ≤ recepción), `goods_receipts_terms_check` (contado sin días ni vencimiento; crédito con
+  1–365 días y `due_date = COALESCE(fecha de factura, received_on) + credit_days`) y `goods_receipts_amounts_check`
+  (total ≥ 0: una recepción puede sumar 0.00).
+- `goods_receipt_items_check` y `goods_receipt_items_tax_rate_check`.
+- Se reemplazan `inventory_movements_source_check` (`purchase_receipt` exige `goods_receipt_id`; `sale_return` y
+  `supplier_return` siguen sin documento) e `inventory_operations_document_check` (autorizar, cerrar y cancelar
+  llevan solo `purchase_order_id`; recibir y la directa, también `goods_receipt_id`).
+
+Las sumas que cruzan filas (Σ partidas = totales de la orden y de la recepción, recibido = Σ partidas de recepción,
+un movimiento por partida de recepción) las garantiza `GoodsReceiptsService` en la misma transacción y las revisa la
+conciliación (`purchase_item`, `purchase_receipt_movements`).
+
 ## Seed
 
 `npm run db:seed` (`prisma db seed` → `jiti prisma/seed.ts`) es idempotente: se puede correr varias veces y deja
@@ -281,8 +339,21 @@ El resumen imprime `POS creado / ya existía / actualizado`. La segunda corrida 
 `max(updated_at)` de `payment_methods`, `cash_registers`, `permissions`, `organizations` y `branches` (los permisos solo
 se reescriben si cambió su descripción).
 
+Después del POS, cada organización recibe su proveedor de ejemplo (`src/database/seed/purchases-seed.ts`,
+`seedSupplierSample`): `demo` "Distribuidora del Centro, S.A. de C.V." (RFC `DCE010101AB1`, 15 días, contacto Jorge
+Ramírez) y `demo-b` "Ferretería Mayorista del Norte, S.A. de C.V." (RFC `FMN020202CD2`, 30 días, contacto Laura
+Méndez). Se busca por RFC: si existe no se toca, ni sus contactos; si no, se crea sin autor. El resumen imprime
+`proveedores: N creados, M ya existían`.
+
 `npm run db:seed:qa` crea los usuarios de prueba de `demo-b` (ver `../05-testing/README.md`, "Credenciales de
-prueba").
+prueba") y, en la misma transacción y después de ellos, la orden de compra de ejemplo (`seedPurchaseSample`): 4 pza
+de `DEMOB-PIN-BL` a 310.0000 IVA 16 % del proveedor de `demo-b`, creada por `qa-almacen`, autorizada por
+`qa-gerente` y recibida 2 de 4 por `qa-almacen` (sin factura, crédito a 30 días), con los mismos escritores que la API.
+Queda `partially_received` con tres eventos (`null → draft`, `draft → authorized`, `authorized →
+partially_received`) y `DEMOB-PIN-BL` sube 2 en `principal` al mismo costo (el promedio sigue en 310.0000). La marca
+de idempotencia es una orden del proveedor con la nota "Orden de ejemplo del seed": si existe, o si falta el almacén
+`principal`, la variante, el proveedor activo o los usuarios, la salta e imprime el motivo. No audita, no consume
+folios en la segunda corrida y no toca usuarios fuera de lo que ya hace el seed de QA.
 
 Las convenciones para los modelos futuros están en `../02-architecture/README.md`.
 

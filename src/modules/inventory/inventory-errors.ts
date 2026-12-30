@@ -143,6 +143,11 @@ export const warehouseHasOpenTransfers = () =>
     { errorCode: 'warehouse_has_open_transfers' },
   );
 
+export const warehouseHasOpenPurchaseOrders = () =>
+  new ConflictException(
+    'El almacén tiene órdenes de compra autorizadas sin recibir completas',
+    { errorCode: 'warehouse_has_open_purchase_orders' },
+  );
 export const warehouseInUse = () =>
   new ConflictException(
     'Una caja activa usa este almacén; cámbiale el almacén o desactívala primero',

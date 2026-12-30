@@ -1,3 +1,5 @@
+import type { Replayable } from './command-response.js';
+
 /**
  * Tipos de respuesta del inventario (design §9.4). Cantidades con la
  * precisión de la unidad, costos con 4 decimales e importes con 2, todo como
@@ -94,6 +96,8 @@ export interface VariantOption {
   variant: VariantRef;
   product: ProductRef;
   unit: StockUnit;
+  /** Perfil de IVA del producto (lo usa el formulario de compras). */
+  taxProfile: 'IVA_16' | 'IVA_8' | 'IVA_0' | 'EXENTO';
   primaryBarcode: string | null;
   onHand: Quantity;
   reserved: Quantity;
@@ -120,9 +124,11 @@ export type MovementType =
   | 'sale_cancellation';
 
 export interface DocumentRef {
-  type: 'adjustment' | 'transfer' | 'sale';
+  type: 'adjustment' | 'transfer' | 'sale' | 'purchase_receipt';
   id: string;
   folio: string;
+  /** Solo con `purchase_receipt`: la orden de compra de la recepción. */
+  purchaseOrder?: { id: string; folio: string };
 }
 /** Movimiento del otro lado de una resolución de costo. */
 export interface CostLink {
@@ -291,7 +297,4 @@ export interface OperationResult<T> {
 }
 
 /** Interno: lo devuelven los servicios de comandos; el controlador pone la cabecera y responde `result` (§8.4). */
-export interface CommandOutcome<T> {
-  result: OperationResult<T>;
-  replayed: boolean;
-}
+export type CommandOutcome<T> = Replayable<OperationResult<T>>;

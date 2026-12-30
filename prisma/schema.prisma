@@ -82,6 +82,8 @@ model Organization {
   cashRegisters      CashRegister[]
   commerceOperations CommerceOperation[]
 
+  suppliers Supplier[]
+
   @@map("organizations")
 }
 
@@ -102,6 +104,8 @@ model Branch {
   warehouses    Warehouse[]
   employees     Employee[]
   cashRegisters CashRegister[]
+
+  purchaseOrders PurchaseOrder[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, code])
@@ -127,9 +131,10 @@ model Warehouse {
   transfersIn      StockTransfer[]   @relation("StockTransferDestination")
   cashRegisters    CashRegister[]
   cashSessions     CashSession[]
+  purchaseOrders   PurchaseOrder[]
 
   @@unique([organizationId, id])
-  // FK compuesta de cajas y sesiones: el almacén es de la sucursal.
+  // FK compuesta de cajas, sesiones y órdenes de compra: el almacén es de la sucursal.
   @@unique([organizationId, branchId, id], map: "warehouses_org_branch_id_key")
   @@unique([organizationId, code])
   // Un solo almacén por defecto por sucursal.
@@ -200,6 +205,14 @@ model User {
   completedRefunds           Refund[]             @relation("RefundCompletedBy")
   rejectedRefunds            Refund[]             @relation("RefundRejectedBy")
   createdCommerceOperations  CommerceOperation[]  @relation("CommerceOperationCreatedBy")
+
+  createdSuppliers           Supplier[]           @relation("SupplierCreatedBy")
+  createdPurchaseOrders      PurchaseOrder[]      @relation("PurchaseOrderCreatedBy")
+  authorizedPurchaseOrders   PurchaseOrder[]      @relation("PurchaseOrderAuthorizedBy")
+  closedPurchaseOrders       PurchaseOrder[]      @relation("PurchaseOrderClosedBy")
+  cancelledPurchaseOrders    PurchaseOrder[]      @relation("PurchaseOrderCancelledBy")
+  createdPurchaseOrderEvents PurchaseOrderEvent[] @relation("PurchaseOrderEventCreatedBy")
+  createdGoodsReceipts       GoodsReceipt[]       @relation("GoodsReceiptCreatedBy")
 
   @@unique([organizationId, id])
   @@unique([organizationId, username], map: "users_org_username_key")
@@ -479,14 +492,15 @@ model Product {
   createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  category     Category?        @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict, map: "products_org_category_fkey")
-  brand        Brand?           @relation(fields: [organizationId, brandId], references: [organizationId, id], onDelete: Restrict, map: "products_org_brand_fkey")
-  unit         Unit             @relation(fields: [organizationId, unitId], references: [organizationId, id], onDelete: Restrict, map: "products_org_unit_fkey")
-  createdBy    User?            @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
-  variants     ProductVariant[]
-  images       ProductImage[]
-  saleItems    SaleItem[]
+  organization  Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  category      Category?        @relation(fields: [organizationId, categoryId], references: [organizationId, id], onDelete: Restrict, map: "products_org_category_fkey")
+  brand         Brand?           @relation(fields: [organizationId, brandId], references: [organizationId, id], onDelete: Restrict, map: "products_org_brand_fkey")
+  unit          Unit             @relation(fields: [organizationId, unitId], references: [organizationId, id], onDelete: Restrict, map: "products_org_unit_fkey")
+  createdBy     User?            @relation(fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  variants      ProductVariant[]
+  images        ProductImage[]
+  saleItems     SaleItem[]
+  purchaseItems PurchaseItem[]
 
   @@unique([organizationId, id])
   @@index([organizationId, isActive, name])
@@ -520,6 +534,7 @@ model ProductVariant {
   stockTransferItems   StockTransferItem[]
   stockLots            StockLot[]
   saleItems            SaleItem[]
+  purchaseItems        PurchaseItem[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, sku], map: "product_variants_org_sku_key")
@@ -607,8 +622,9 @@ model ProductImage {
 // ---------------------------------------------------------------------------
 
 /// Tipos de movimiento. `sale` y `sale_cancellation` los generan las ventas
-/// del POS; `sale_return`, `purchase_receipt` y `supplier_return` están
-/// reservados: ninguna ruta los genera.
+/// del POS; `purchase_receipt`, las recepciones de compra (con su
+/// goods_receipt_id); `sale_return` y `supplier_return` están reservados:
+/// ninguna ruta los genera.
 enum InventoryMovementType {
   initial_stock
   adjustment_in
@@ -663,6 +679,11 @@ enum InventoryOperationKind {
   adjustment_apply
   transfer_send
   transfer_receive
+  purchase_authorize
+  purchase_receive
+  purchase_receive_direct
+  purchase_close
+  purchase_cancel
 
   @@map("inventory_operation_kind")
 }
@@ -713,14 +734,16 @@ model InventoryMovement {
   adjustmentId     String?               @map("adjustment_id") @db.Uuid
   transferId       String?               @map("transfer_id") @db.Uuid
   saleId           String?               @map("sale_id") @db.Uuid
+  goodsReceiptId   String?               @map("goods_receipt_id") @db.Uuid
   createdById      String?               @map("created_by") @db.Uuid
   createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  inventory  Inventory        @relation(fields: [organizationId, variantId, warehouseId], references: [organizationId, variantId, warehouseId], onDelete: Restrict)
-  adjustment StockAdjustment? @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
-  transfer   StockTransfer?   @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
-  sale       Sale?            @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict, map: "inventory_movements_org_sale_fkey")
-  createdBy  User?            @relation("InventoryMovementCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  inventory    Inventory        @relation(fields: [organizationId, variantId, warehouseId], references: [organizationId, variantId, warehouseId], onDelete: Restrict)
+  adjustment   StockAdjustment? @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
+  transfer     StockTransfer?   @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
+  sale         Sale?            @relation(fields: [organizationId, saleId], references: [organizationId, id], onDelete: Restrict, map: "inventory_movements_org_sale_fkey")
+  goodsReceipt GoodsReceipt?    @relation(fields: [organizationId, goodsReceiptId], references: [organizationId, id], onDelete: Restrict, map: "inventory_movements_org_goods_receipt_fkey")
+  createdBy    User?            @relation("InventoryMovementCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
 
   /// Como salida sin costo: las entradas que la costearon.
   costSources     InventoryCostResolution[] @relation("CostResolutionOutbound")
@@ -734,8 +757,10 @@ model InventoryMovement {
   @@unique([adjustmentId, variantId], map: "inventory_movements_adjustment_variant_key")
   @@unique([transferId, variantId, type], map: "inventory_movements_transfer_variant_type_key")
   @@unique([saleId, variantId, type], map: "inventory_movements_sale_variant_type_key")
+  @@unique([goodsReceiptId, variantId], map: "inventory_movements_goods_receipt_variant_key")
   @@index([organizationId, createdAt])
   @@index([organizationId, saleId])
+  @@index([organizationId, goodsReceiptId])
   // Salidas de venta sin costo (pendientes o resueltas por una entrada posterior).
   @@index([organizationId, variantId, warehouseId, sequence], where: raw("type = 'sale' AND unit_cost IS NULL"), map: "inventory_movements_cost_pending_idx")
   @@map("inventory_movements")
@@ -914,24 +939,32 @@ model StockLot {
 /// Claves de idempotencia (cabecera Idempotency-Key) de los comandos que
 /// mueven existencias. Solo inserción; no caducan en esta fase.
 model InventoryOperation {
-  organizationId String                 @map("organization_id") @db.Uuid
-  operationId    String                 @map("operation_id") @db.Uuid
-  kind           InventoryOperationKind
-  adjustmentId   String?                @map("adjustment_id") @db.Uuid
-  transferId     String?                @map("transfer_id") @db.Uuid
+  organizationId  String                 @map("organization_id") @db.Uuid
+  operationId     String                 @map("operation_id") @db.Uuid
+  kind            InventoryOperationKind
+  adjustmentId    String?                @map("adjustment_id") @db.Uuid
+  transferId      String?                @map("transfer_id") @db.Uuid
+  /// Todos los purchase_*.
+  purchaseOrderId String?                @map("purchase_order_id") @db.Uuid
+  /// purchase_receive y purchase_receive_direct.
+  goodsReceiptId  String?                @map("goods_receipt_id") @db.Uuid
   /// SHA-256 (hex) de la operación canónica (§ idempotencia).
-  requestHash    String                 @map("request_hash")
-  createdById    String?                @map("created_by") @db.Uuid
-  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  requestHash     String                 @map("request_hash")
+  createdById     String?                @map("created_by") @db.Uuid
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  adjustment   StockAdjustment? @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
-  transfer     StockTransfer?   @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
-  createdBy    User?            @relation("InventoryOperationCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  organization  Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  adjustment    StockAdjustment? @relation(fields: [organizationId, adjustmentId], references: [organizationId, id], onDelete: Restrict)
+  transfer      StockTransfer?   @relation(fields: [organizationId, transferId], references: [organizationId, id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder?   @relation(fields: [organizationId, purchaseOrderId], references: [organizationId, id], onDelete: Restrict)
+  goodsReceipt  GoodsReceipt?    @relation(fields: [organizationId, goodsReceiptId], references: [organizationId, id], onDelete: Restrict)
+  createdBy     User?            @relation("InventoryOperationCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
 
   @@id([organizationId, operationId], map: "inventory_operations_pkey")
   @@unique([adjustmentId, kind], map: "inventory_operations_adjustment_kind_key")
   @@unique([transferId, kind], map: "inventory_operations_transfer_kind_key")
+  @@unique([goodsReceiptId], map: "inventory_operations_goods_receipt_key")
+  @@index([organizationId, purchaseOrderId])
   @@map("inventory_operations")
 }
 
@@ -1427,4 +1460,316 @@ model CommerceOperation {
   @@unique([paymentId], map: "commerce_operations_payment_key")
   @@unique([refundId], map: "commerce_operations_refund_key")
   @@map("commerce_operations")
+}
+
+// ---------------------------------------------------------------------------
+// Compras y proveedores (fase 7)
+// ---------------------------------------------------------------------------
+
+enum PurchaseOrderStatus {
+  draft
+  authorized
+  partially_received
+  received
+  closed
+  cancelled
+
+  @@map("purchase_order_status")
+}
+
+enum PurchaseOrderOrigin {
+  normal
+  direct
+
+  @@map("purchase_order_origin")
+}
+
+enum PurchasePaymentTerms {
+  cash
+  credit
+
+  @@map("purchase_payment_terms")
+}
+
+/// Previsto para cuentas por pagar: hoy siempre `pending`, sin ruta que lo cambie.
+enum PurchasePaymentStatus {
+  pending
+  partially_paid
+  paid
+
+  @@map("purchase_payment_status")
+}
+
+model Supplier {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  /// 1..150
+  legalName      String    @map("legal_name")
+  /// 1..100
+  tradeName      String?   @map("trade_name")
+  /// Mayúsculas, 12 o 13 caracteres.
+  rfc            String?
+  phone          String?
+  email          String?
+  address        String?
+  creditDays     Int       @default(0) @map("credit_days") @db.SmallInt
+  notes          String?
+  /// normalizeSearchText([legalName, tradeName, rfc].filter((s) => s != null).join(' '))
+  searchText     String    @map("search_text")
+  isActive       Boolean   @default(true) @map("is_active")
+  deactivatedAt  DateTime? @map("deactivated_at") @db.Timestamptz(3)
+  /// NULL en el seed.
+  createdById    String?   @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy      User?             @relation("SupplierCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  contacts       SupplierContact[]
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+
+  @@unique([organizationId, id])
+  // NULL ≠ NULL: varios proveedores sin RFC no chocan.
+  @@unique([organizationId, rfc], map: "suppliers_org_rfc_key")
+  @@index([organizationId, isActive, legalName])
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "suppliers_search_text_trgm_idx")
+  @@map("suppliers")
+}
+
+/// Se reemplazan completos al editar el proveedor (no son historial).
+model SupplierContact {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  supplierId     String   @map("supplier_id") @db.Uuid
+  /// Orden 1..10 en el formulario.
+  position       Int      @db.SmallInt
+  /// 1..100
+  name           String
+  /// ≤ 60 ("puesto")
+  jobTitle       String?  @map("job_title")
+  phone          String?
+  email          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier Supplier @relation(fields: [organizationId, supplierId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([supplierId, position])
+  @@index([organizationId, supplierId])
+  @@map("supplier_contacts")
+}
+
+model PurchaseOrder {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  /// Sucursal del almacén destino; fija al crear.
+  branchId       String              @map("branch_id") @db.Uuid
+  warehouseId    String              @map("warehouse_id") @db.Uuid
+  supplierId     String              @map("supplier_id") @db.Uuid
+  /// OC-MATRIZ-000001
+  folio          String
+  status         PurchaseOrderStatus @default(draft)
+  origin         PurchaseOrderOrigin @default(normal)
+  /// 1 al crear; +1 en cada edición del borrador.
+  version        Int                 @default(1)
+  notes          String?
+  expectedDate   DateTime?           @map("expected_date") @db.Date
+  lineCount      Int                 @map("line_count") @db.SmallInt
+  subtotal       Decimal             @db.Decimal(14, 2)
+  discountTotal  Decimal             @map("discount_total") @db.Decimal(14, 2)
+  taxTotal       Decimal             @map("tax_total") @db.Decimal(14, 2)
+  total          Decimal             @db.Decimal(14, 2)
+  createdById    String              @map("created_by") @db.Uuid
+  authorizedById String?             @map("authorized_by") @db.Uuid
+  authorizedAt   DateTime?           @map("authorized_at") @db.Timestamptz(3)
+  /// Cuando quedó `received` (también la directa).
+  receivedAt     DateTime?           @map("received_at") @db.Timestamptz(3)
+  closedById     String?             @map("closed_by") @db.Uuid
+  closedAt       DateTime?           @map("closed_at") @db.Timestamptz(3)
+  closeReason    String?             @map("close_reason")
+  cancelledById  String?             @map("cancelled_by") @db.Uuid
+  cancelledAt    DateTime?           @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason   String?             @map("cancel_reason")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch       Branch               @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict, map: "purchase_orders_org_branch_fkey")
+  // El almacén es de la sucursal de la orden (destino: warehouses_org_branch_id_key).
+  warehouse    Warehouse            @relation(fields: [organizationId, branchId, warehouseId], references: [organizationId, branchId, id], onDelete: Restrict, map: "purchase_orders_org_branch_warehouse_fkey")
+  supplier     Supplier             @relation(fields: [organizationId, supplierId], references: [organizationId, id], onDelete: Restrict, map: "purchase_orders_org_supplier_fkey")
+  createdBy    User                 @relation("PurchaseOrderCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  authorizedBy User?                @relation("PurchaseOrderAuthorizedBy", fields: [organizationId, authorizedById], references: [organizationId, id], onDelete: Restrict)
+  closedBy     User?                @relation("PurchaseOrderClosedBy", fields: [organizationId, closedById], references: [organizationId, id], onDelete: Restrict)
+  cancelledBy  User?                @relation("PurchaseOrderCancelledBy", fields: [organizationId, cancelledById], references: [organizationId, id], onDelete: Restrict)
+  items        PurchaseItem[]
+  events       PurchaseOrderEvent[]
+  receipts     GoodsReceipt[]
+  operations   InventoryOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, folio], map: "purchase_orders_org_folio_key")
+  // Destino de la FK de goods_receipts: proveedor, almacén y sucursal de la recepción = los de la orden.
+  @@unique([organizationId, id, supplierId, warehouseId, branchId], map: "purchase_orders_receipt_ref_key")
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@index([organizationId, supplierId, createdAt(sort: Desc)])
+  // Regla warehouse_has_open_purchase_orders y filtro por almacén.
+  @@index([organizationId, warehouseId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseItem {
+  id                  String        @id @default(uuid(7)) @db.Uuid
+  organizationId      String        @map("organization_id") @db.Uuid
+  purchaseOrderId     String        @map("purchase_order_id") @db.Uuid
+  lineNumber          Int           @map("line_number") @db.SmallInt
+  variantId           String        @map("variant_id") @db.Uuid
+  productId           String        @map("product_id") @db.Uuid
+  // Fotografía: al guardar el borrador y otra vez al autorizar.
+  sku                 String
+  productName         String        @map("product_name")
+  variantName         String        @map("variant_name")
+  unitCode            String        @map("unit_code")
+  unitSymbol          String        @map("unit_symbol")
+  unitPrecision       Int           @map("unit_precision") @db.SmallInt
+  /// q pedida.
+  quantity            Decimal       @db.Decimal(13, 3)
+  /// c: costo unitario sin IVA de la factura (4 decimales).
+  unitCost            Decimal       @map("unit_cost") @db.Decimal(14, 4)
+  taxProfile          TaxProfile    @map("tax_profile")
+  taxRate             Decimal       @map("tax_rate") @db.Decimal(5, 4)
+  discountType        DiscountType? @map("discount_type")
+  /// Porcentaje (≤ 100) o monto, 2 decimales.
+  discountValue       Decimal?      @map("discount_value") @db.Decimal(14, 2)
+  /// S
+  grossAmount         Decimal       @map("gross_amount") @db.Decimal(14, 2)
+  /// D
+  discountAmount      Decimal       @map("discount_amount") @db.Decimal(14, 2)
+  /// N
+  netAmount           Decimal       @map("net_amount") @db.Decimal(14, 2)
+  /// IVA acreditable.
+  taxAmount           Decimal       @map("tax_amount") @db.Decimal(14, 2)
+  /// T
+  totalAmount         Decimal       @map("total_amount") @db.Decimal(14, 2)
+  /// u: costo que entra al inventario (0 si net_amount = 0).
+  inventoryUnitCost   Decimal       @map("inventory_unit_cost") @db.Decimal(14, 4)
+  receivedQuantity    Decimal       @default(0) @map("received_quantity") @db.Decimal(13, 3)
+  /// pedida − recibida al cerrar; NULL si no se cerró.
+  notReceivedQuantity Decimal?      @map("not_received_quantity") @db.Decimal(13, 3)
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  purchaseOrder PurchaseOrder      @relation(fields: [organizationId, purchaseOrderId], references: [organizationId, id], onDelete: Restrict)
+  variant       ProductVariant     @relation(fields: [organizationId, variantId], references: [organizationId, id], onDelete: Restrict, map: "purchase_items_org_variant_fkey")
+  product       Product            @relation(fields: [organizationId, productId], references: [organizationId, id], onDelete: Restrict, map: "purchase_items_org_product_fkey")
+  receiptItems  GoodsReceiptItem[]
+
+  @@unique([organizationId, id])
+  @@unique([purchaseOrderId, lineNumber])
+  @@unique([purchaseOrderId, variantId], map: "purchase_items_order_variant_key")
+  // Destino de la FK de goods_receipt_items: la partida es de la orden de la recepción y de esa variante.
+  @@unique([organizationId, purchaseOrderId, id, variantId], map: "purchase_items_receipt_ref_key")
+  @@index([organizationId, variantId])
+  @@map("purchase_items")
+}
+
+/// Historial de estados de la orden: una fila por cambio de estado y una por
+/// cada recepción. Solo inserción por convención (sin trigger).
+model PurchaseOrderEvent {
+  id              String               @id @default(uuid(7)) @db.Uuid
+  organizationId  String               @map("organization_id") @db.Uuid
+  purchaseOrderId String               @map("purchase_order_id") @db.Uuid
+  /// NULL al crear.
+  fromStatus      PurchaseOrderStatus? @map("from_status")
+  status          PurchaseOrderStatus
+  reason          String?
+  goodsReceiptId  String?              @map("goods_receipt_id") @db.Uuid
+  createdById     String               @map("created_by") @db.Uuid
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  purchaseOrder PurchaseOrder @relation(fields: [organizationId, purchaseOrderId], references: [organizationId, id], onDelete: Restrict)
+  goodsReceipt  GoodsReceipt? @relation(fields: [organizationId, goodsReceiptId], references: [organizationId, id], onDelete: Restrict)
+  createdBy     User          @relation("PurchaseOrderEventCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, purchaseOrderId, createdAt])
+  @@map("purchase_order_events")
+}
+
+model GoodsReceipt {
+  id                   String                @id @default(uuid(7)) @db.Uuid
+  organizationId       String                @map("organization_id") @db.Uuid
+  branchId             String                @map("branch_id") @db.Uuid
+  warehouseId          String                @map("warehouse_id") @db.Uuid
+  purchaseOrderId      String                @map("purchase_order_id") @db.Uuid
+  supplierId           String                @map("supplier_id") @db.Uuid
+  /// RC-MATRIZ-000001
+  folio                String
+  /// Fecha de negocio de la recepción (America/Mexico_City).
+  receivedOn           DateTime              @map("received_on") @db.Date
+  /// Recortado; citext: único sin distinguir mayúsculas por proveedor.
+  supplierInvoiceFolio String?               @map("supplier_invoice_folio") @db.Citext
+  supplierInvoiceDate  DateTime?             @map("supplier_invoice_date") @db.Date
+  paymentTerms         PurchasePaymentTerms  @map("payment_terms")
+  creditDays           Int?                  @map("credit_days") @db.SmallInt
+  dueDate              DateTime?             @map("due_date") @db.Date
+  paymentStatus        PurchasePaymentStatus @default(pending) @map("payment_status")
+  subtotal             Decimal               @db.Decimal(14, 2)
+  discountTotal        Decimal               @map("discount_total") @db.Decimal(14, 2)
+  taxTotal             Decimal               @map("tax_total") @db.Decimal(14, 2)
+  total                Decimal               @db.Decimal(14, 2)
+  createdById          String                @map("created_by") @db.Uuid
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  purchaseOrder PurchaseOrder        @relation(fields: [organizationId, purchaseOrderId, supplierId, warehouseId, branchId], references: [organizationId, id, supplierId, warehouseId, branchId], onDelete: Restrict, map: "goods_receipts_order_fkey")
+  supplier      Supplier             @relation(fields: [organizationId, supplierId], references: [organizationId, id], onDelete: Restrict)
+  createdBy     User                 @relation("GoodsReceiptCreatedBy", fields: [organizationId, createdById], references: [organizationId, id], onDelete: Restrict)
+  items         GoodsReceiptItem[]
+  movements     InventoryMovement[]
+  events        PurchaseOrderEvent[]
+  operations    InventoryOperation[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, folio], map: "goods_receipts_org_folio_key")
+  // NULL ≠ NULL: muchas recepciones sin factura no chocan.
+  @@unique([organizationId, supplierId, supplierInvoiceFolio], map: "goods_receipts_supplier_invoice_key")
+  // Destino de la FK de goods_receipt_items.
+  @@unique([organizationId, id, purchaseOrderId], map: "goods_receipts_order_ref_key")
+  @@index([organizationId, purchaseOrderId, createdAt])
+  @@index([organizationId, dueDate])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  organizationId  String     @map("organization_id") @db.Uuid
+  goodsReceiptId  String     @map("goods_receipt_id") @db.Uuid
+  purchaseOrderId String     @map("purchase_order_id") @db.Uuid
+  purchaseItemId  String     @map("purchase_item_id") @db.Uuid
+  variantId       String     @map("variant_id") @db.Uuid
+  /// = la de la partida.
+  lineNumber      Int        @map("line_number") @db.SmallInt
+  /// qᵣ > 0 (las de 0 no se guardan).
+  quantity        Decimal    @db.Decimal(13, 3)
+  /// = inventory_unit_cost de la partida (el del movimiento).
+  unitCost        Decimal    @map("unit_cost") @db.Decimal(14, 4)
+  taxProfile      TaxProfile @map("tax_profile")
+  taxRate         Decimal    @map("tax_rate") @db.Decimal(5, 4)
+  grossAmount     Decimal    @map("gross_amount") @db.Decimal(14, 2)
+  discountAmount  Decimal    @map("discount_amount") @db.Decimal(14, 2)
+  netAmount       Decimal    @map("net_amount") @db.Decimal(14, 2)
+  taxAmount       Decimal    @map("tax_amount") @db.Decimal(14, 2)
+  totalAmount     Decimal    @map("total_amount") @db.Decimal(14, 2)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  receipt      GoodsReceipt @relation(fields: [organizationId, goodsReceiptId, purchaseOrderId], references: [organizationId, id, purchaseOrderId], onDelete: Restrict, map: "goods_receipt_items_receipt_fkey")
+  purchaseItem PurchaseItem @relation(fields: [organizationId, purchaseOrderId, purchaseItemId, variantId], references: [organizationId, purchaseOrderId, id, variantId], onDelete: Restrict, map: "goods_receipt_items_item_fkey")
+
+  @@unique([organizationId, id])
+  @@unique([goodsReceiptId, purchaseItemId], map: "goods_receipt_items_receipt_item_key")
+  @@index([organizationId, purchaseItemId])
+  @@map("goods_receipt_items")
 }

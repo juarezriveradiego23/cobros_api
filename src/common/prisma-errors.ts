@@ -1,5 +1,10 @@
 import { HttpException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
+import {
+  DUPLICATE_SUPPLIER_INVOICE_MESSAGE,
+  INVALID_SUPPLIER_MESSAGE,
+  SUPPLIER_RFC_TAKEN_MESSAGE,
+} from '../modules/purchases/purchases-errors.js';
 
 interface DriverAdapterMeta {
   driverAdapterError?: {
@@ -236,6 +241,33 @@ const CONFLICTS: Record<
   ],
   sale_items_sale_variant_key: REPEATED_VARIANTS,
   sale_items_org_variant_fkey: INVALID_VARIANT,
+  // Compras y proveedores (design §2.10).
+  suppliers_org_rfc_key: [
+    409,
+    'supplier_rfc_taken',
+    SUPPLIER_RFC_TAKEN_MESSAGE,
+  ],
+  goods_receipts_supplier_invoice_key: [
+    409,
+    'duplicate_supplier_invoice',
+    DUPLICATE_SUPPLIER_INVOICE_MESSAGE,
+  ],
+  purchase_items_order_variant_key: REPEATED_VARIANTS,
+  purchase_items_org_variant_fkey: INVALID_VARIANT,
+  purchase_items_org_product_fkey: INVALID_VARIANT,
+  purchase_orders_org_supplier_fkey: [
+    400,
+    'invalid_supplier',
+    INVALID_SUPPLIER_MESSAGE,
+  ],
+  purchase_orders_org_branch_warehouse_fkey: INVALID_WAREHOUSE,
+  purchase_orders_org_branch_fkey: INVALID_WAREHOUSE,
+  // Únicos que los bloqueos deberían hacer imposibles de violar.
+  purchase_orders_org_folio_key: STOCK_CONCURRENT_UPDATE,
+  goods_receipts_org_folio_key: STOCK_CONCURRENT_UPDATE,
+  inventory_movements_goods_receipt_variant_key: STOCK_CONCURRENT_UPDATE,
+  inventory_operations_goods_receipt_key: STOCK_CONCURRENT_UPDATE,
+  goods_receipt_items_receipt_item_key: STOCK_CONCURRENT_UPDATE,
 };
 
 /**

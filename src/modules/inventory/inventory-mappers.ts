@@ -1,4 +1,4 @@
-import { Prisma } from '../../generated/prisma/client.js';
+import { Prisma, type TaxProfile } from '../../generated/prisma/client.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { PERMISSIONS } from '../authz/permissions.js';
 import {
@@ -226,6 +226,7 @@ export function toStockRow(row: StockListRow, showCosts: boolean): StockRow {
 /** Fila del buscador de variantes por almacén (sin fila de saldo: ceros). */
 export interface VariantOptionRow {
   variant: VariantRow;
+  taxProfile: TaxProfile;
   primaryBarcode: string | null;
   onHand: Decimal;
   reservedQuantity: Decimal;
@@ -240,6 +241,7 @@ export function toVariantOption(
   const precision = parts.unit.precision;
   return {
     ...parts,
+    taxProfile: row.taxProfile,
     primaryBarcode: row.primaryBarcode,
     onHand: formatQuantity(row.onHand, precision),
     reserved: formatQuantity(row.reservedQuantity, precision),
@@ -511,6 +513,12 @@ export interface MovementDocuments {
   adjustment: { id: string; folio: string } | null;
   transfer: { id: string; folio: string } | null;
   sale: { id: string; folio: string } | null;
+  /** Recepción de compra con su orden (design §5.10). */
+  goodsReceipt: {
+    id: string;
+    folio: string;
+    purchaseOrder: { id: string; folio: string };
+  } | null;
 }
 
 export const documentRef = (row: MovementDocuments): DocumentRef | null =>
@@ -520,7 +528,17 @@ export const documentRef = (row: MovementDocuments): DocumentRef | null =>
       ? { type: 'transfer', id: row.transfer.id, folio: row.transfer.folio }
       : row.sale
         ? { type: 'sale', id: row.sale.id, folio: row.sale.folio }
-        : null;
+        : row.goodsReceipt
+          ? {
+              type: 'purchase_receipt',
+              id: row.goodsReceipt.id,
+              folio: row.goodsReceipt.folio,
+              purchaseOrder: {
+                id: row.goodsReceipt.purchaseOrder.id,
+                folio: row.goodsReceipt.purchaseOrder.folio,
+              },
+            }
+          : null;
 
 /** Movimiento del kardex con su documento y su autor. */
 export interface KardexRow extends MovementRow, MovementDocuments {

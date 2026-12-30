@@ -41,14 +41,38 @@ export type ReconciliationIssue =
       organizationId: string;
       movementId: string;
       resolutionId: string | null;
+    }
+  | {
+      /**
+       * Partida de compra cuyo `received_quantity` no es la suma de sus
+       * partidas de recepción, o que, recibida completa, no suma su
+       * `gross_amount`/`discount_amount` (design de compras §13).
+       */
+      kind: 'purchase_item';
+      organizationId: string;
+      purchaseOrderId: string;
+      itemId: string;
+    }
+  | {
+      /**
+       * `item`: partida de recepción sin exactamente un movimiento
+       * `purchase_receipt` de su recepción y variante con su cantidad y costo.
+       * `movement`: movimiento `purchase_receipt` sin partida de recepción.
+       * `totals`: totales de la recepción ≠ suma de sus partidas.
+       */
+      kind: 'purchase_receipt_movements';
+      problem: 'item' | 'movement' | 'totals';
+      organizationId: string;
+      goodsReceiptId: string;
+      rowId: string | null;
     };
 
 /** Cualquier cliente que pueda hacer `$queryRaw` (el raíz o una transacción). */
 export type ReconciliationClient = Pick<Tx, '$queryRaw'>;
 
 /**
- * Conciliación del libro contra los saldos, las transferencias y las
- * resoluciones de costo (design §12.3). Solo `SELECT`, sin transacción. Lista vacía = todo cuadra. La usan
+ * Conciliación del libro contra los saldos, las transferencias, las
+ * resoluciones de costo (design §12.3) y las recepciones de compra. Solo `SELECT`, sin transacción. Lista vacía = todo cuadra. La usan
  * las e2e (`expectReconciled`) y `npm run inventory:reconcile`.
  */
 @Injectable()
@@ -164,6 +188,65 @@ export class InventoryReconciliation {
       HAVING SUM(r.quantity) > LEAST(i.quantity, GREATEST(0, -(i.on_hand_after - i.quantity)))
       ORDER BY 2, 3`;
 
+    // Compras: recibido de cada partida vs sus partidas de recepción.
+    const purchaseItems = await client.$queryRaw<
+      { organization_id: string; purchase_order_id: string; item_id: string }[]
+    >`
+      WITH received AS (
+        SELECT organization_id, purchase_item_id, SUM(quantity) AS quantity,
+               SUM(gross_amount) AS gross, SUM(discount_amount) AS discount
+        FROM goods_receipt_items
+        WHERE (${org}::uuid IS NULL OR organization_id = ${org}::uuid)
+        GROUP BY organization_id, purchase_item_id)
+      SELECT p.organization_id, p.purchase_order_id, p.id AS item_id
+      FROM purchase_items p
+      LEFT JOIN received r ON r.organization_id = p.organization_id AND r.purchase_item_id = p.id
+      WHERE (${org}::uuid IS NULL OR p.organization_id = ${org}::uuid)
+        AND (p.received_quantity <> COALESCE(r.quantity, 0)
+          OR (p.received_quantity = p.quantity
+            AND (COALESCE(r.gross, 0) <> p.gross_amount
+              OR COALESCE(r.discount, 0) <> p.discount_amount)))
+      ORDER BY p.organization_id, p.purchase_order_id, p.id`;
+    // Compras: partidas de recepción vs movimientos y totales de la recepción.
+    const receipts = await client.$queryRaw<
+      {
+        problem: 'item' | 'movement' | 'totals';
+        organization_id: string;
+        goods_receipt_id: string;
+        row_id: string | null;
+      }[]
+    >`
+      SELECT 'item' AS problem, g.organization_id, g.goods_receipt_id, g.id AS row_id
+      FROM goods_receipt_items g
+      WHERE (${org}::uuid IS NULL OR g.organization_id = ${org}::uuid)
+        AND (SELECT count(*) FROM inventory_movements m
+             WHERE m.organization_id = g.organization_id AND m.goods_receipt_id = g.goods_receipt_id
+               AND m.variant_id = g.variant_id AND m.type = 'purchase_receipt'
+               AND m.quantity = g.quantity AND m.unit_cost = g.unit_cost) <> 1
+      UNION ALL
+      SELECT 'movement', m.organization_id, m.goods_receipt_id, m.id
+      FROM inventory_movements m
+      WHERE (${org}::uuid IS NULL OR m.organization_id = ${org}::uuid)
+        AND m.type = 'purchase_receipt'
+        AND NOT EXISTS (
+          SELECT 1 FROM goods_receipt_items g
+          WHERE g.organization_id = m.organization_id AND g.goods_receipt_id = m.goods_receipt_id
+            AND g.variant_id = m.variant_id)
+      UNION ALL
+      SELECT 'totals', r.organization_id, r.id, NULL
+      FROM goods_receipts r
+      LEFT JOIN (
+        SELECT organization_id, goods_receipt_id, SUM(gross_amount) AS gross,
+               SUM(discount_amount) AS discount, SUM(tax_amount) AS tax, SUM(total_amount) AS total
+        FROM goods_receipt_items
+        GROUP BY organization_id, goods_receipt_id) s
+        ON s.organization_id = r.organization_id AND s.goods_receipt_id = r.id
+      WHERE (${org}::uuid IS NULL OR r.organization_id = ${org}::uuid)
+        AND (r.subtotal <> COALESCE(s.gross, 0)
+          OR r.discount_total <> COALESCE(s.discount, 0)
+          OR r.tax_total <> COALESCE(s.tax, 0)
+          OR r.total <> COALESCE(s.total, 0))
+      ORDER BY 2, 3, 4`;
     return [
       ...balances.map((row): ReconciliationIssue => ({
         kind: 'balance',
@@ -195,6 +278,19 @@ export class InventoryReconciliation {
         organizationId: row.organization_id,
         movementId: row.movement_id,
         resolutionId: row.resolution_id,
+      })),
+      ...purchaseItems.map((row): ReconciliationIssue => ({
+        kind: 'purchase_item',
+        organizationId: row.organization_id,
+        purchaseOrderId: row.purchase_order_id,
+        itemId: row.item_id,
+      })),
+      ...receipts.map((row): ReconciliationIssue => ({
+        kind: 'purchase_receipt_movements',
+        problem: row.problem,
+        organizationId: row.organization_id,
+        goodsReceiptId: row.goods_receipt_id,
+        rowId: row.row_id,
       })),
     ];
   }

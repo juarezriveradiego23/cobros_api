@@ -24,7 +24,7 @@ import { insertBareSale } from './support/sales.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 
-/** Entrada de compra (tipo reservado, sin documento): la usan ventas y compras (AC 11). */
+/** Entrada sin documento con costo (sale_return, tipo reservado; D20 de compras). */
 const receipt = (
   variantId: string,
   warehouseId: string,
@@ -33,7 +33,7 @@ const receipt = (
   line?: number,
 ): LedgerLine => ({
   direction: 'inbound',
-  type: 'purchase_receipt',
+  type: 'sale_return',
   variantId,
   warehouseId,
   quantity: d(quantity),
@@ -173,7 +173,7 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
       variantId: variant.id,
       warehouseId,
       sequence: 1,
-      type: 'purchase_receipt',
+      type: 'sale_return',
       line: 1,
     });
     expect(movements[0].quantity.toFixed(3)).toBe('5.000');
@@ -240,7 +240,7 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
     expect(error).not.toBeInstanceOf(HttpException);
   });
 
-  it('purchase_receipt sin documento suma y recalcula el promedio (AC 11)', async () => {
+  it('sale_return sin documento suma y recalcula el promedio (AC 11)', async () => {
     const variant = await newVariant();
     await record([receipt(variant.id, warehouseId, '3', '10.0000')]);
     const { movements, balances } = await record([
@@ -499,7 +499,7 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
           record([
             {
               direction: 'inbound',
-              type: 'purchase_receipt',
+              type: 'sale_return',
               variantId: variant.id,
               warehouseId,
               quantity: d('1'),
@@ -649,6 +649,175 @@ describe('Inventario: InventoryLedgerService (e2e)', () => {
       expect((error as ConflictException).getResponse()).toMatchObject({
         errorCode: 'initial_stock_exists',
       });
+    });
+  });
+
+  describe('compras (design de compras §5.10, D20)', () => {
+    const purchaseLine = (variantId: string, quantity: string): LedgerLine => ({
+      direction: 'inbound',
+      type: 'purchase_receipt',
+      variantId,
+      warehouseId,
+      quantity: d(quantity),
+      unitCost: d('10.0000'),
+    });
+
+    /** Orden parcialmente recibida con una recepción de 2 de 4 pza a 10.0000 IVA_16, insertada a mano. */
+    async function insertReceipt(variantId: string): Promise<string> {
+      const actor = await createUser(prisma, {
+        organization: org,
+        roles: ['admin'],
+      });
+      const variant = await prisma.productVariant.findUniqueOrThrow({
+        where: { id: variantId },
+        select: {
+          sku: true,
+          name: true,
+          product: {
+            select: {
+              id: true,
+              name: true,
+              unit: { select: { code: true, symbol: true, precision: true } },
+            },
+          },
+        },
+      });
+      const supplier = await prisma.supplier.create({
+        data: {
+          organizationId: org.id,
+          legalName: 'Proveedor del ledger',
+          searchText: 'proveedor del ledger',
+        },
+      });
+      const now = new Date();
+      const order = await prisma.purchaseOrder.create({
+        data: {
+          organizationId: org.id,
+          branchId: org.branchId,
+          warehouseId,
+          supplierId: supplier.id,
+          folio: 'OC-LEDGER-000001',
+          status: 'partially_received',
+          lineCount: 1,
+          subtotal: d('40.00'),
+          discountTotal: d('0.00'),
+          taxTotal: d('6.40'),
+          total: d('46.40'),
+          createdById: actor.id,
+          authorizedById: actor.id,
+          authorizedAt: now,
+          createdAt: now,
+        },
+      });
+      const item = await prisma.purchaseItem.create({
+        data: {
+          organizationId: org.id,
+          purchaseOrderId: order.id,
+          lineNumber: 1,
+          variantId,
+          productId: variant.product.id,
+          sku: variant.sku,
+          productName: variant.product.name,
+          variantName: variant.name,
+          unitCode: variant.product.unit.code,
+          unitSymbol: variant.product.unit.symbol,
+          unitPrecision: variant.product.unit.precision,
+          quantity: d('4'),
+          unitCost: d('10.0000'),
+          taxProfile: 'IVA_16',
+          taxRate: d('0.16'),
+          grossAmount: d('40.00'),
+          discountAmount: d('0.00'),
+          netAmount: d('40.00'),
+          taxAmount: d('6.40'),
+          totalAmount: d('46.40'),
+          inventoryUnitCost: d('10.0000'),
+          receivedQuantity: d('2'),
+        },
+      });
+      const receipt = await prisma.goodsReceipt.create({
+        data: {
+          organizationId: org.id,
+          branchId: org.branchId,
+          warehouseId,
+          purchaseOrderId: order.id,
+          supplierId: supplier.id,
+          folio: 'RC-LEDGER-000001',
+          receivedOn: new Date(now.toISOString().slice(0, 10)),
+          paymentTerms: 'cash',
+          subtotal: d('20.00'),
+          discountTotal: d('0.00'),
+          taxTotal: d('3.20'),
+          total: d('23.20'),
+          createdById: actor.id,
+        },
+      });
+      await prisma.goodsReceiptItem.create({
+        data: {
+          organizationId: org.id,
+          goodsReceiptId: receipt.id,
+          purchaseOrderId: order.id,
+          purchaseItemId: item.id,
+          variantId,
+          lineNumber: 1,
+          quantity: d('2'),
+          unitCost: d('10.0000'),
+          taxProfile: 'IVA_16',
+          taxRate: d('0.16'),
+          grossAmount: d('20.00'),
+          discountAmount: d('0.00'),
+          netAmount: d('20.00'),
+          taxAmount: d('3.20'),
+          totalAmount: d('23.20'),
+        },
+      });
+      return receipt.id;
+    }
+
+    it('purchase_receipt sin goodsReceiptId → Error sin escribir', async () => {
+      const variant = await newVariant();
+      const error = await rejectionOf(record([purchaseLine(variant.id, '1')]));
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(HttpException);
+      expect(await movementCount(variant.id)).toBe(0);
+    });
+
+    it('purchase_receipt con goodsReceiptId: movimiento con goods_receipt_id y sin otro documento', async () => {
+      const variant = await newVariant();
+      const goodsReceiptId = await insertReceipt(variant.id);
+      const { movements, balances } = await prisma.$transaction((tx) =>
+        ledger.record(tx, {
+          organizationId: org.id,
+          actorId: null,
+          source: { goodsReceiptId },
+          lines: [purchaseLine(variant.id, '2')],
+        }),
+      );
+      expect(movements[0]).toMatchObject({ type: 'purchase_receipt' });
+      expect(balances[0].onHand.toFixed(3)).toBe('2.000');
+      expect(balances[0].averageCost?.toFixed(4)).toBe('10.0000');
+      const stored = await prisma.inventoryMovement.findFirstOrThrow({
+        where: { id: movements[0].id },
+      });
+      expect(stored).toMatchObject({
+        goodsReceiptId,
+        adjustmentId: null,
+        transferId: null,
+        saleId: null,
+      });
+      // Un tipo reservado no admite la recepción como documento.
+      const reserved = await rejectionOf(
+        prisma.$transaction((tx) =>
+          ledger.record(tx, {
+            organizationId: org.id,
+            actorId: null,
+            source: { goodsReceiptId },
+            lines: [receipt(variant.id, warehouseId, '1', '10.0000')],
+          }),
+        ),
+      );
+      expect(reserved).toBeInstanceOf(Error);
+      expect(reserved).not.toBeInstanceOf(HttpException);
     });
   });
 

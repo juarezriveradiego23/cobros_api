@@ -1,7 +1,8 @@
 // Entrada de `npm run db:seed` (prisma db seed → jiti prisma/seed.ts).
 // Crea la organización demo, sus roles y permisos, el usuario admin, las
 // unidades de medida, las formas de pago, el catálogo, las existencias y el
-// ejemplo del POS (caja, datos del ticket y existencias negativas).
+// ejemplo del POS (caja, datos del ticket y existencias negativas) y los
+// proveedores de ejemplo.
 import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { z } from 'zod';
@@ -71,6 +72,11 @@ async function main(): Promise<void> {
         );
         console.log(
           `  POS actualizado: ${org.pos.updated.join(', ') || 'nada'}`,
+        );
+      }
+      if (org.suppliers) {
+        console.log(
+          `  proveedores: ${org.suppliers.created.length} creados, ${org.suppliers.existing.length} ya existían`,
         );
       }
     }
