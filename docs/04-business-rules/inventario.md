@@ -17,9 +17,11 @@ Reglas que aplica la API en existencias, almacenes, ajustes, transferencias y sa
 - Los movimientos de una variante en un almacén se numeran 1, 2, 3… (`sequence`); el kardex sigue ese orden.
 
 Tipos de movimiento: `initial_stock`, `adjustment_in`, `adjustment_out`, `transfer_out`, `transfer_in`, `sale`
-(salida por una venta del POS) y `sale_cancellation` (entrada por la cancelación de una venta). Los dos últimos
-llevan la venta como documento (folio `MATRIZ-000123` en el kardex). `sale_return`, `purchase_receipt` y
-`supplier_return` siguen reservados para devoluciones y compras; ninguna ruta los genera.
+(salida por una venta del POS), `sale_cancellation` (entrada por la cancelación de una venta) y `purchase_receipt`
+(entrada por una recepción de compra). Los dos de venta llevan la venta como documento (folio `MATRIZ-000123` en el
+kardex); `purchase_receipt` lleva la recepción (`RC-MATRIZ-000001`) y su orden de compra
+([`compras.md`](compras.md)). `sale_return` y `supplier_return` siguen reservados para devoluciones; ninguna ruta los
+genera.
 
 ## Cantidades y precisión
 
@@ -115,7 +117,7 @@ costo** hasta que una entrada la cubra:
   cubre ninguna entrada. Una venta cancelada deja de estar pendiente (su costo de ventas es 0).
 - **Qué entradas la resuelven.** Las que traen costo del documento: existencia inicial, ajuste de entrada o diferencia
   positiva de conteo con costo capturado, recepción de una transferencia (costo enviado), la cancelación de otra venta
-  que entra con costo y, cuando exista, la recepción de compra. Una entrada sin costo (toma el promedio vigente) no
+  que entra con costo y la recepción de compra (al costo `u` de la partida). Una entrada sin costo (toma el promedio vigente) no
   resuelve nada: las ventas siguen pendientes. Sin promedio, la entrada sin costo sigue dando 409
   `unit_cost_required` (N6).
 - **Cuánto y a quién.** Con `Q0` la existencia antes de la entrada, `q` su cantidad y `c` su costo, la entrada cubre
@@ -144,7 +146,8 @@ costo** hasta que una entrada la cubra:
   venta muestra el costo resuelto y de qué entrada vino; la entrada, qué ventas costeó.
 - **Reportes.** El corte de caja no muestra costos y no cambia. El módulo de reportes usará como costo de ventas
   `costo de la partida × cantidad` o, si la partida salió sin costo, la suma de los importes de sus resoluciones, y
-  marcará el resto como pendiente.
+  marcará el resto como pendiente. El costo de ventas excluye las ventas canceladas, aunque tengan tramos de
+  resolución (la cancelación devuelve la mercancía al costo resuelto).
 - **Datos ya registrados.** No hay script retroactivo: las ventas sin costo que ya existían (en desarrollo, dos de
   `DEMOB-MAN-01` en `demo-b`, sin entradas posteriores) se resuelven solas con la próxima entrada con costo. Una venta
   sin costo cuya entrada posterior ya se registró antes de este cambio queda pendiente (no se recostea hacia atrás).

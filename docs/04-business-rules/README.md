@@ -20,3 +20,6 @@ Reglas que la API aplica y que el front y los módulos siguientes deben respetar
   contenido del ticket.
 - [Caja](caja.md): cajas, sesiones, entradas y retiros, fórmula del efectivo esperado (ejemplo de RF-11), cierre y
   corte.
+- [Compras](compras.md): proveedores y RFC, estados de la orden, autorización, recepciones parciales, recepción
+  directa, cálculo con IVA sobre el costo (casos P-A a P-J), importes de cada recepción, costo promedio y ventas en
+  negativo (C1 a C5), contado y crédito, vencimientos, folios, facturas duplicadas y matriz de permisos.

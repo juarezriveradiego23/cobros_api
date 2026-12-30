@@ -39,7 +39,7 @@ Cada organización tiene los cuatro roles de sistema (`is_system = true`), cread
 | `inventory.read` | Ver existencias, kardex, ajustes, transferencias y almacenes | ✔ | ✔ | ✔ | ✔ |
 | `inventory.adjust` | Crear, editar, aplicar y cancelar ajustes; fijar mínimos | ✔ | ✔ | | ✔ |
 | `inventory.transfer` | Crear, editar, enviar, recibir y cancelar transferencias | ✔ | ✔ | | ✔ |
-| `inventory.read_costs` | Ver y capturar costos de inventario | ✔ | ✔ | | ✔ |
+| `inventory.read_costs` | Ver y capturar costos de inventario y de compras | ✔ | ✔ | | ✔ |
 | `warehouses.manage` | Dar de alta, editar, desactivar y reactivar almacenes | ✔ | ✔ | | |
 | `sales.create` | Vender en su sesión de caja | ✔ | ✔ | ✔ | |
 | `sales.read` | Ver sus ventas y tickets | ✔ | ✔ | ✔ | |
@@ -55,6 +55,14 @@ Cada organización tiene los cuatro roles de sistema (`is_system = true`), cread
 | `reports.cash` | Ver sesiones y cortes de todas las cajas | ✔ | ✔ | | |
 | `cash_registers.manage` | Administrar cajas | ✔ | | | |
 | `ticket_settings.manage` | Editar los datos del ticket | ✔ | | | |
+| `suppliers.read` | Ver y buscar proveedores y sus contactos | ✔ | ✔ | | ✔ |
+| `suppliers.manage` | Dar de alta, editar, desactivar y reactivar proveedores | ✔ | ✔ | | |
+| `purchases.read` | Ver órdenes de compra, recepciones e historial | ✔ | ✔ | | ✔ |
+| `purchases.create` | Crear y editar órdenes de compra en borrador | ✔ | ✔ | | ✔ |
+| `purchases.approve` | Autorizar órdenes de compra | ✔ | ✔ | | |
+| `purchases.receive` | Recibir mercancía de órdenes autorizadas | ✔ | ✔ | | ✔ |
+| `purchases.receive_direct` | Registrar recepciones directas sin orden previa | ✔ | ✔ | | ✔ |
+| `purchases.cancel` | Cancelar y cerrar órdenes de compra | ✔ | ✔ | | |
 
 - Cajero ("Opera la caja y consulta el catálogo"): `products.read` e `inventory.read`, más `sales.create`,
   `sales.read`, `cash.open`, `cash.close` y `cash.movements`. Consulta productos, busca por código, ve precios e
@@ -67,6 +75,15 @@ Cada organización tiene los cuatro roles de sistema (`is_system = true`), cread
   `products.update` e `inventory.read`, `inventory.adjust`, `inventory.transfer` e `inventory.read_costs`. Da
   de alta y edita productos, variantes, códigos e imágenes, sin precio; hace ajustes (incluida la existencia
   inicial con su costo y los conteos), fija mínimos y opera transferencias. No administra almacenes.
+  En compras tiene `suppliers.read`, `purchases.read`, `purchases.create`, `purchases.receive` y
+  `purchases.receive_direct`: ve proveedores, arma borradores, recibe órdenes autorizadas y registra recepciones
+  directas (que no pasan por autorización, ver [`compras.md`](compras.md#recepción-directa)). No da de alta
+  proveedores ni autoriza, cierra o cancela órdenes (403).
+- Gerente y Administrador tienen todas las compras y proveedores. El Cajero no tiene ninguno.
+- Todo rol con algún permiso `purchases.*` distinto de `purchases.read` tiene `purchases.read`, y
+  `suppliers.manage` implica `suppliers.read` (lo comprueba `can-manage.spec.ts`). `purchases.cancel` cubre
+  cancelar y cerrar. No hay `purchases.read_costs`: los costos de compra se ven y capturan con
+  `inventory.read_costs`.
 - Gerente y Administrador tienen todo el inventario, incluido `warehouses.manage`.
 - Almacenista no vende ni opera la caja: 403 al abrir caja, confirmar una venta, listar ventas y ver cortes.
 - Gerente: todas las ventas y cajas de la organización (ver, cancelar, autorizar descuentos, verificar

@@ -13,6 +13,9 @@
 - [Ventas, pagos y caja](ventas-y-caja.md): POS (ajustes, formas de pago, búsqueda y cotización), ventas,
   cancelación, transferencias por verificar, cajas, sesiones, efectivo, cortes, datos del ticket, autorización de
   supervisor, idempotencia, `errorCode` y ejemplos con curl contra `demo-b`.
+- [Compras y proveedores](compras.md): proveedores con contactos, órdenes de compra (borrador, autorizar, cerrar,
+  cancelar), recepciones parciales y recepción directa, filtros de vencimiento, costos ocultos, idempotencia (200 y
+  201 también en la repetición), `errorCode` y ejemplos con curl contra `demo-b`.
 
 ## Rutas
 

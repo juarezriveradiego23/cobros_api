@@ -23,8 +23,24 @@ PostgreSQL.
   si no, `DATABASE_URL` con la base cambiada a `<nombre>_test`. Si el nombre no termina en `_test`, falla.
 - Si `.env` no tiene ni `DATABASE_URL` ni `DATABASE_URL_TEST`, las e2e no arrancan y muestran
   `Falta DATABASE_URL (o DATABASE_URL_TEST) en .env para las pruebas e2e`.
-- `test/support/global-setup.ts` corre una vez antes de todas: crea `cobros_test` si no existe, aplica las
-  migraciones (`prisma migrate deploy`, sin shell), vacía todas las tablas y corre el seed con el PIN de prueba.
+- `test/support/global-setup.ts` corre una vez antes de todas: crea `cobros_test` si no existe, vacía todas las
+  tablas (`truncateAppTables`, menos `_prisma_migrations`), aplica las migraciones (`prisma migrate deploy`, sin
+  shell), vuelve a vaciar y corre el seed con el PIN de prueba. Vaciar **antes** de migrar evita que una migración
+  que agrega una CHECK falle con las filas de la corrida anterior (la de compras exige recepción en todo
+  `purchase_receipt`).
+
+### Migración fallida en `cobros_test` (P3009)
+
+Si una corrida de `npm run test:e2e` dejó una migración marcada como fallida en `cobros_test` (por ejemplo, con un
+`global-setup.ts` viejo que migraba antes de vaciar), las corridas siguientes responden P3009. Se recupera **solo**
+sobre `cobros_test`, revisando antes que el nombre de la base en la URL sea `cobros_test`:
+
+```bash
+DATABASE_URL=<url de cobros_test> npx prisma migrate resolve --rolled-back <timestamp>_<nombre>
+npm run test:e2e
+```
+
+Nunca sobre `cobros` (ni `migrate resolve` ni `migrate reset`): allí se revisa el error y se corrige la migración.
 - Los archivos e2e corren uno a la vez (`fileParallelism: false`) porque comparten la base.
 
 ## Entorno fijo de las e2e
@@ -85,6 +101,13 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
   `allow_negative_stock` apagado: la prueba que lo necesita lo enciende con `prisma.organization.update`. Los
   supervisores son usuarios de `createUser`, nunca `admin` de `demo`. Cada archivo que mueve existencias llama
   `expectReconciled` en `afterAll`.
+- `test/support/purchases.ts`: `uniqueRfc(kind)`, `createSupplier(server, token, overrides)`,
+  `principalWarehouse(prisma, orgId)`, `orderBody(supplierId, warehouseId, items, extra?)`, `createDraft()`,
+  `authorizeOrder(server, token, id, version, key?)`, `createAuthorizedOrder(server, token, body)`,
+  `reasonCommand(server, token, id, 'close' | 'cancel', reason?, key?)`, `receiveOrder(server, token, id,
+  [[itemId, qty]], extra?, key?)`, `receiveDirect(server, token, body, key?)`, `purchaseCounts(prisma, orgId)`
+  (órdenes, partidas, eventos, recepciones, movimientos, claves y auditorías, para comprobar que nada se guardó) y
+  `purchaseCases()` (lee `purchase-cases.json`). Cada archivo de compras llama `expectReconciled` en `afterAll`.
 - **Logs capturados (`LOG_SINK`).** `createTestApp({ logSink: { stream, level: 'trace' } })` manda la salida
   real de pino a un `Writable` en memoria (`src/common/log-sink.ts`). Lo usa `logs.e2e-spec.ts` para comprobar
   que los logs no tienen PIN, tokens ni cookies. En ejecución normal el sink es `null` y nada cambia.
@@ -106,7 +129,7 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
 | `catalog-images.e2e-spec.ts` | Imágenes con `InMemoryDisk`: JPEG/PNG/WebP, 415, 413, 409 y 400 sin fila ni objeto, contenido con `ETag` y 304, reordenar, principal y quitar |
 | `storage-s3.e2e-spec.ts` | MinIO real: ida y vuelta, GET anónimo 403, almacenamiento caído → 503 con el catálogo respondiendo, logs sin credenciales S3, firmas ni tokens |
 | `logs.e2e-spec.ts` | Logs sin secretos, también al aplicar un ajuste y recibir una transferencia, y en una venta con supervisor y referencias de tarjeta y transferencia, un PIN de supervisor incorrecto y una cancelación con supervisor desde el navegador (sin PIN, tokens, cookie ni referencias completas) |
-| `inventory-ledger.e2e-spec.ts` | `InventoryLedgerService` en una transacción ajena: rollback sin movimientos, confirmación, `lines: []`, `purchase_receipt` recalcula el promedio, reservas, trigger del libro, ids en mayúsculas, N1/N10 con la resolución del costo y la cancelación sin entrada previa |
+| `inventory-ledger.e2e-spec.ts` | `InventoryLedgerService` en una transacción ajena: rollback sin movimientos, confirmación, `lines: []`, una entrada con costo sin documento (`sale_return`) recalcula el promedio, `purchase_receipt` sin `goodsReceiptId` → `Error` y con una recepción → movimiento con `goods_receipt_id`, reservas, trigger del libro, ids en mayúsculas, N1/N10 con la resolución del costo y la cancelación sin entrada previa |
 | `inventory-warehouses.e2e-spec.ts` | Almacenes: alta, código repetido, predeterminado, inactivos, desactivar con existencia/transferencias/predeterminado, reactivar, idempotencia |
 | `inventory-adjustments.e2e-spec.ts` | Ajustes: costo promedio por la API, precisión, conteo, existencia inicial, estados y auditoría, negativos, idempotencia de aplicar, costo sin permiso |
 | `inventory-transfers.e2e-spec.ts` | Transferencias: envío y recepción con faltante y su valor, recepción en 0, estados, origen = destino (también con mayúsculas), disponible con reservado |
@@ -129,17 +152,24 @@ den el mismo resultado en Linux y en Windows con cualquier `.env`:
 | `sales-permissions.e2e-spec.ts` | 401 sin token en las 28 rutas nuevas; Almacenista 403 al abrir caja, vender, listar ventas y ver cortes; Cajero 403 al cancelar sin supervisor, verificar, cerrar o ver la sesión ajena y en cajas y ticket; Gerente 403 en cajas y ticket; Cajero no ve ventas ajenas (404) y el Gerente sí; `includeInactive` por rol |
 | `sales-tenancy.e2e-spec.ts` | Aislamiento: 404 en venta, cancelación, sesión, corte, cierre, movimientos, caja, pago y sucursal del ticket de otra organización; 400 con variante, caja, sucursal o almacén ajenos en cuerpos; supervisor de otra organización → 403 sin contar intento; listados sin ids ajenos |
 | `sales-concurrency.e2e-spec.ts` | 20 repeticiones de dos ventas contra el cierre de la sesión (cada venta en el esperado guardado o 409 sin guardar nada); dos cajas de la misma sucursal con folios consecutivos y una venta fallida sin hueco |
+| `suppliers.e2e-spec.ts` | Proveedores: alta y edición completa (`PUT` con `contacts: []` y sin `tradeName` ni `creditDays`), RFC inválido y repetido, búsqueda sin acentos, con `%` y con "null", desactivar y reactivar idempotentes con una auditoría por cambio, filtro de estado, contactos por `position`, validación y 404 de un proveedor ajeno |
+| `purchase-orders.e2e-spec.ts` | Borrador con P-A, costo con 5 decimales, folios, edición con versión + 1 y sin evento, autorizar con versión vieja (`purchase_order_changed`), variante o solo el producto desactivado al autorizar (409 con `line`, la orden en `draft`), proveedor inactivo, cerrar y cancelar con su historial y auditoría, ninguna existencia movida (AC-007), almacén nuevo con orden autorizada → `warehouse_has_open_purchase_orders` |
+| `purchase-receipts.e2e-spec.ts` | Recepciones parciales y completa (AC-006), excedente → 409, C1 a C3 y C5 (venta en negativo resuelta por la recepción), idempotencia (200/200 al recibir, 201/201 en la directa, con `Idempotent-Replayed`), directa con un solo evento, factura repetida, contado y crédito con vencimiento y los filtros `overdue`/`due_soon`, variante desactivada después de autorizar, `creditDays` sin `paymentTerms` o con `cash` → 400, proveedor inactivo |
+| `purchases-concurrency.e2e-spec.ts` | 10 repeticiones de dos recepciones que exceden lo pedido y de recepción contra cancelación; dos facturas iguales simultáneas; misma clave en paralelo al recibir y en la directa (una repetición); dos altas simultáneas con folios consecutivos |
+| `purchases-permissions.e2e-spec.ts` | 401 en las 15 rutas; Cajero 403 en todo; Almacenista 403 en autorizar, cerrar, cancelar y proveedores y 200/201 en lo suyo; rol sin `inventory.read_costs` → 403 al crear y en la directa, 400 con `unitCost` al recibir y respuestas sin claves de costo |
+| `purchases-tenancy.e2e-spec.ts` | Aislamiento: 404 en proveedores y órdenes de otra organización, 400 con ids ajenos en cuerpos, listados y kardex sin datos ajenos |
+| `purchases-seed.e2e-spec.ts` | Proveedor de ejemplo y orden de `demo-b` en una organización `qa-<sufijo>`: dos corridas sin cambiar conteos ni `max(updated_at)`, orden `partially_received` 2 de 4 con tres eventos en orden y sus actores, `DEMOB-PIN-BL` en 8 a 310.0000, sin auditoría y conciliación vacía |
 | `throttle.e2e-spec.ts` | 429 con `Retry-After` en login y refresh |
 | `refresh-token-store.e2e-spec.ts` | Almacén de refresh sobre PostgreSQL (uso único, revocación) |
 | `health.e2e-spec.ts` | Health check |
 
 Después de `npm run test:e2e`, la base de desarrollo `cobros` no debe tener filas nuevas: se puede comprobar
-contando `inventory_movements`, `stock_adjustments`, `sales` y `cash_sessions` antes y después.
+contando `inventory_movements`, `stock_adjustments`, `sales`, `cash_sessions` y `purchase_orders` antes y después.
 
 ## Seed en desarrollo
 
 `npm run db:seed` siembra la base de desarrollo (`cobros`) con la organización `demo`, el usuario `admin`, las
-unidades de medida, un catálogo de ejemplo y sus existencias iniciales. Necesita `SEED_ADMIN_PIN` en `.env`.
+unidades de medida, un catálogo de ejemplo, sus existencias iniciales y un proveedor de ejemplo. Necesita `SEED_ADMIN_PIN` en `.env`.
 Detalle en `../04-database/README.md`.
 
 ## Conciliación del inventario
@@ -211,6 +241,36 @@ Cada corrida deja ventas y movimientos nuevos en `demo-b` (folios `MATRIZ-…`) 
 `DEMOB-MAN-01`. La integración de la app (`integration_test/pos_test.dart`) se corre contra la misma API; los
 comandos están en el `README.md` de `cobros_front`.
 
+## Prueba en vivo de compras
+
+Misma preparación (`db:seed`, `db:seed:qa` y la API de la rama en el 3100). `db:seed:qa` deja en `demo-b` el
+proveedor "Mayorista del Norte" (RFC `FMN020202CD2`, 30 días) y la orden de ejemplo `OC-MATRIZ-000001`
+(`partially_received`, 2 de 4 `DEMOB-PIN-BL`). La prueba usa `DEMOB-PIN-HU` para la orden y `DEMOB-MAN-01` para la
+directa, y no toca `DEMOB-PIN-BL`, `DEMOB-SEM-1K` ni `DEMOB-CLA-KG` (las usan las integraciones). Lee la existencia y
+el promedio antes y calcula lo esperado, sin suponer el estado previo.
+
+1. Con `qa-cajero`, `qa-almacen` y `qa-gerente` (tokens en variables, nunca impresos): 401 sin token en
+   `/suppliers` y `/purchase-orders`; `qa-cajero` 403 en `GET /purchase-orders`.
+2. `qa-gerente` da de alta un proveedor con un RFC derivado del timestamp de la corrida (así no choca con
+   `supplier_rfc_taken` en corridas repetidas); `qa-almacen` recibe 403 al darlo de alta.
+3. `qa-almacen` crea un borrador de `DEMOB-PIN-HU`; la existencia y el promedio no cambian. `qa-almacen` recibe 403 al
+   autorizar; `qa-gerente` autoriza con la versión del detalle; repetir con la misma clave da 200 y
+   `Idempotent-Replayed: true`, y con una versión vieja en otra orden, 409 `purchase_order_changed`.
+4. `qa-almacen` recibe una parte con la factura `F-LIVE-<timestamp>` a crédito: la orden queda
+   `partially_received`, la existencia sube lo recibido y el promedio es el esperado; repetir con la misma clave da
+   200 con `Idempotent-Replayed: true` sin otro movimiento; recibir más de lo pendiente → 409
+   `receipt_exceeds_pending`; otra recepción con la misma factura → 409 `duplicate_supplier_invoice`.
+5. `qa-gerente` cierra la orden con motivo: `notReceivedQuantity` en la partida y el evento con el motivo.
+6. `qa-almacen` hace una recepción directa de `DEMOB-MAN-01` (201, `origin: direct`, un solo evento
+   `null → received`) y la repite con la misma clave (201 y `Idempotent-Replayed: true`, una sola orden).
+7. El kardex de las dos variantes muestra "Recepción de compra" con el folio `RC-` y su orden; el listado filtra por
+   `origin=direct` y por `dueStatus=due_soon&days=60`; con el token de `demo-b`, una orden de `demo` → 404.
+8. `npm run inventory:reconcile` → 0 diferencias; revisar que el log no tenga PIN, `Bearer ` ni la cookie de
+   refresco, y detener la API del 3100.
+
+Cada corrida deja un proveedor, dos órdenes y sus recepciones en `demo-b`, y sube la existencia de `DEMOB-PIN-HU`
+y `DEMOB-MAN-01`. Los ejemplos con curl están en `../03-api/compras.md`.
+
 ## Credenciales de prueba
 
 Las pruebas manuales, las pruebas en vivo con curl y la integración de Flutter usan usuarios de prueba de la
@@ -231,8 +291,9 @@ npm run db:seed:qa
   (cada PIN debe cumplir la política) y **no corre con `NODE_ENV=production`**.
 - En una transacción asegura los permisos, la organización `demo-b` (con su admin, roles y unidades), su
   catálogo, sus existencias de ejemplo (en `principal`, por movimientos; una segunda corrida no las duplica) y su
-  ejemplo del POS (formas de pago, `caja-1`, datos del ticket y `allow_negative_stock`), y luego los cuatro usuarios
-  con `mustChangePin = false`:
+  ejemplo del POS (formas de pago, `caja-1`, datos del ticket y `allow_negative_stock`), luego los cuatro usuarios
+  con `mustChangePin = false` y al final el proveedor y la orden de compra de ejemplo (ver
+  `../04-database/README.md`, "Seed"):
   - si no existe, lo crea con el PIN de su variable;
   - si existe y no entra con ese PIN, o está bloqueado, inactivo, con intentos fallidos o con cambio de PIN
     pendiente, lo restablece (cambia el hash y suma 1 a `session_version` solo si el PIN no coincidía);
