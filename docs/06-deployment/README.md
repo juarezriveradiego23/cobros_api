@@ -112,6 +112,8 @@ La imagen no aplica migraciones al arrancar; aplícalas antes con `npm run prism
   commits y pendientes.
 - [POS, ventas, pagos y cajas (fases 5 y 6)](pos-ventas-caja-reporte.md): lo implementado, decisiones (incluidas
   las existencias negativas), verificación, commits, pruebas manuales pendientes en Android y Windows y pendientes.
+- [Compras y proveedores (fase 7)](compras-reporte.md): lo implementado, decisiones D1–D22 y R1–R4, verificación,
+  commits, pruebas manuales pendientes en Android y Windows y pendientes.
 
 ## Pendiente (cuando haya servidor)
 
