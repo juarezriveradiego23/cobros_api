@@ -28,6 +28,12 @@ import {
   seedPaymentMethods,
   seedPosSample,
 } from './pos-seed.js';
+import {
+  DEMO_B_SUPPLIERS,
+  DEMO_SUPPLIERS,
+  seedSupplierSample,
+  type SupplierSeedSummary,
+} from './purchases-seed.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -62,6 +68,8 @@ export interface OrganizationSeedSummary {
   inventory?: InventorySeedSummary;
   /** Ejemplo del POS (caja, ticket, negativos), en las mismas organizaciones. */
   pos?: PosSeedSummary;
+  /** Proveedores de ejemplo, en las mismas organizaciones. */
+  suppliers?: SupplierSeedSummary;
 }
 
 export interface SeedSummary {
@@ -307,6 +315,11 @@ export async function seed(
         DEMO_INVENTORY,
       );
       demo.pos = await seedPosSample(tx, demo.organizationId, DEMO_POS);
+      demo.suppliers = await seedSupplierSample(
+        tx,
+        demo.organizationId,
+        DEMO_SUPPLIERS,
+      );
       const organizations = [demo];
       if (options.extraOrganization) {
         const extra = await seedOrganization(tx, {
@@ -324,6 +337,11 @@ export async function seed(
           DEMO_B_INVENTORY,
         );
         extra.pos = await seedPosSample(tx, extra.organizationId, DEMO_B_POS);
+        extra.suppliers = await seedSupplierSample(
+          tx,
+          extra.organizationId,
+          DEMO_B_SUPPLIERS,
+        );
         organizations.push(extra);
       }
       return { permissions, organizations };

@@ -1,11 +1,16 @@
 // Entrada de `npm run db:seed:qa` (jiti prisma/seed-qa.ts). Solo desarrollo y
 // pruebas: crea o restablece los usuarios qa-admin, qa-cajero, qa-gerente y
-// qa-almacen en la organización demo-b con los PIN de QA_*_PIN. Nunca toca la
+// qa-almacen en la organización demo-b con los PIN de QA_*_PIN, y la orden de
+// compra de ejemplo (proveedor, autorizada y recibida 2 de 4). Nunca toca la
 // organización demo. No imprime PIN.
 import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { z } from 'zod';
 import type { PosSeedSummary } from '../src/database/seed/pos-seed.js';
+import {
+  type PurchaseSeedSummary,
+  seedPurchaseSample,
+} from '../src/database/seed/purchases-seed.js';
 import { seedQaUsers } from '../src/database/seed/qa-users.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { PinPolicy } from '../src/modules/auth/pin/pin-policy.js';
@@ -52,6 +57,18 @@ function printPos(pos: PosSeedSummary): void {
   console.log(`  POS actualizado: ${pos.updated.join(', ') || 'nada'}`);
 }
 
+function printPurchases(purchases: PurchaseSeedSummary): void {
+  const { suppliers } = purchases;
+  console.log(
+    `  proveedores: ${suppliers.created.length} creados, ${suppliers.existing.length} ya existían`,
+  );
+  console.log(
+    purchases.created
+      ? `  orden de ejemplo: ${purchases.created.folio} (recepción ${purchases.created.receiptFolio})`
+      : `  orden de ejemplo: sin cambios, ${purchases.skipped}`,
+  );
+}
+
 async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
     throw new Error(
@@ -65,15 +82,22 @@ async function main(): Promise<void> {
     errorFormat: 'minimal',
   });
   try {
-    const summary = await prisma.$transaction(
-      (tx) =>
-        seedQaUsers(tx, {
+    const { summary, purchases } = await prisma.$transaction(
+      async (tx) => {
+        const summary = await seedQaUsers(tx, {
           seedAdmin: env.SEED_ADMIN_PIN,
           admin: env.QA_ADMIN_PIN,
           cashier: env.QA_CASHIER_PIN,
           manager: env.QA_GERENTE_PIN,
           warehouse: env.QA_WAREHOUSE_PIN,
-        }),
+        });
+        // Después de seedQaUsers: la orden necesita a qa-almacen y qa-gerente.
+        const purchases = await seedPurchaseSample(
+          tx,
+          summary.organization.organizationId,
+        );
+        return { summary, purchases };
+      },
       { timeout: 30_000 },
     );
     const org = summary.organization;
@@ -88,6 +112,7 @@ async function main(): Promise<void> {
       `  inventario: ${summary.inventory.stocked.length} con existencia, ${summary.inventory.skipped.length} saltadas`,
     );
     printPos(summary.pos);
+    printPurchases(purchases);
     for (const user of summary.users) {
       console.log(`Usuario ${user.username}: ${OUTCOMES[user.outcome]}`);
     }
